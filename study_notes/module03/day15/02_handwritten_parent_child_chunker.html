@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 15 - 02｜【手写级】从零手写父子结构切分器：按数据流 4 步拆解与 21 页真实样本实跑</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day14/01_pdf_etl_tools_and_hardware.html">Day 14 文档解析</a>
+        <a class="nav-pill" href="./01_chunking_strategies_and_metadata.html">01 切分全流程与数据结构</a>
+        <a class="nav-pill active" href="./02_handwritten_parent_child_chunker.html">02 手写切分器实现</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 15 · 02（【手写级】按数据流 4 步手写父子切分器）</span>
+        </div>
+        <h1>【手写级】从零手写父子结构切分器：按数据流 4 步拆解与 21 页真实样本实跑</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 已核验【核验回执】</div>
+          <p style="margin:0;"><code>stage2_code/src/solar_cz_ai/rag/chunker.py</code> 与 <code>stage2_code/tests/test_chunker.py</code> 已基于本机 <strong>MinerU 4.4.6</strong> 真实 21 页样本（<code>tests/fixtures/sms_api_mineru_4_4_6.json</code>）跑通端到端联调、<code>uv run pytest</code>（6/6 与全量 28/28 全过）与 <code>uv run ruff check</code>（0 告警）。</p>
+        </div>
+        <p class="hero-lead">
+          上一篇我们已经定好了 <code>ParentChunk</code> 和 <code>ChildChunk</code> 的数据结构，这一篇不依赖任何重型框架，顺着数据从进来到出去的流向，<strong>手把手用 4 个步骤把切分器写出来</strong>，并直接喂进 Day 14 的 21 页真实 PDF 样本看效果。
+        </p>
+        <div class="meta-row">
+          <span>📁 落地代码：<code>stage2_code/src/solar_cz_ai/rag/chunker.py</code></span>
+          <span>🧪 测试文件：<code>stage2_code/tests/test_chunker.py</code></span>
+          <span>📄 同名笔记：<a href="./02_handwritten_parent_child_chunker.md">02_handwritten_parent_child_chunker.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 动笔前先看地图：切分器的输入、4 步加工与明天（Day 16）怎么消费</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          先不看一行代码，把整条路看明白——今天写出的切分器不是终点，而是服务明天“搜小块 → 按父块去重喂大模型 → 前端回跳原 PDF 页码”。点击下面 5 个静态节点查看每步职责：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 从双入口语料到 Day 16 向量库与回表检索全链路</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看详情</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 960 150" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-c" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="176" y1="75" x2="202" y2="75" stroke="#64748b" stroke-width="2" marker-end="url(#arr-c)"/>
+                <line x1="364" y1="75" x2="390" y2="75" stroke="#64748b" stroke-width="2" marker-end="url(#arr-c)"/>
+                <line x1="556" y1="75" x2="582" y2="75" stroke="#64748b" stroke-width="2" marker-end="url(#arr-c)"/>
+                <line x1="748" y1="75" x2="774" y2="75" stroke="#64748b" stroke-width="2" marker-end="url(#arr-c)"/>
+
+                <g class="svg-node" data-step="c1">
+                  <rect x="12" y="34" width="164" height="82" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="94" y="61" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">1. 双入口统一</text>
+                  <text x="94" y="80" text-anchor="middle" font-size="10" fill="#047857">PDF 走 Day 14 读取器</text>
+                  <text x="94" y="96" text-anchor="middle" font-size="10" fill="#047857">纯 MD 走状态机解析</text>
+                </g>
+
+                <g class="svg-node" data-step="c2">
+                  <rect x="204" y="34" width="160" height="82" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="284" y="61" text-anchor="middle" font-size="11" font-weight="700" fill="#312e81">2. 向上聚大块</text>
+                  <text x="284" y="80" text-anchor="middle" font-size="10" fill="#4338ca">同章节聚成父块</text>
+                  <text x="284" y="96" text-anchor="middle" font-size="10" fill="#4338ca">表格单独整张保护</text>
+                </g>
+
+                <g class="svg-node" data-step="c3">
+                  <rect x="392" y="34" width="164" height="82" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="474" y="61" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f">3. 向下切小块</text>
+                  <text x="474" y="80" text-anchor="middle" font-size="10" fill="#b45309">正文按句号切 + 留重叠</text>
+                  <text x="474" y="96" text-anchor="middle" font-size="10" fill="#b45309">超大表按行拆 + 复刻表头</text>
+                </g>
+
+                <g class="svg-node" data-step="c4">
+                  <rect x="584" y="34" width="164" height="82" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="666" y="61" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">4. 明日分流入库</text>
+                  <text x="666" y="80" text-anchor="middle" font-size="10" fill="#0369a1">小块算向量进 Qdrant</text>
+                  <text x="666" y="96" text-anchor="middle" font-size="10" fill="#0369a1">大块纯文本存文档表</text>
+                </g>
+
+                <g class="svg-node" data-step="c5">
+                  <rect x="776" y="34" width="172" height="82" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="862" y="61" text-anchor="middle" font-size="11" font-weight="700" fill="#991b1b">5. 明日回表与溯源</text>
+                  <text x="862" y="80" text-anchor="middle" font-size="10" fill="#b91c1c">命中多个小块按父块去重</text>
+                  <text x="862" y="96" text-anchor="middle" font-size="10" fill="#b91c1c">喂给大模型 + 页码高亮</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="c1"><strong>[1. 双入口统一]</strong> PDF 走 Day 14 <code>load_mineru_json()</code>（自带 <code>page_no</code>、跨页 <code>page_end</code> 与 <code>bbox</code>）；纯 Markdown 文档走今天手写的 <code>parse_markdown_to_blocks()</code>，统一输出 <code>list[CleanBlock]</code>。</div>
+              <div data-step-detail="c2" style="display:none;"><strong>[2. 向上聚大块]</strong> 跳过 <code>image</code> 块（留给 Day 23 视觉大模型读图）；同一章节下的正文与代码在 1200 tokens 内聚为一个父块（保留完整起止页码）；<code>table</code> 单独成父块保护。</div>
+              <div data-step-detail="c3" style="display:none;"><strong>[3. 向下切小块]</strong> 先扣掉 <code>[文档 | 章节]</code> 检索头占的字数，再切子块：正文按段落和句号切成 ≤300 tokens 并留一段重叠上下文；超长表格按行拆片并在每片头部复制表头。</div>
+              <div data-step-detail="c4" style="display:none;"><strong>[4. 明日分流入库]</strong> 只有子块上 GPU 算向量写入 Qdrant（连同页码、坐标和权限标签）；父块零向量开销直接存进文档/KV 表。</div>
+              <div data-step-detail="c5" style="display:none;"><strong>[5. 明日回表与溯源]</strong> Qdrant 带权限条件搜出 Top-K 个子块后，按 <code>parent_id</code> 保序去重取回完整父块喂给 LLM，同时拿命中的页码与坐标在前端 PDF 高亮跳转。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 按数据流逐环拆解 4 个核心步骤（先用小例子讲懂，再看实现）</h2>
+
+        <h3>步骤 1（双入口统一）：把原生 Markdown 也变成 <code>CleanBlock</code>（<code>parse_markdown_to_blocks</code>）</h3>
+        <p style="margin-top:0;">
+          企业里除了 PDF，还有很多研发直接写的 <code>.md</code> 运维笔记。如果图省事直接按 <code>"\n#"</code> 切，碰到下面这段常见文档立刻翻车：
+        </p>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>markdown · 代码块里带着 # 注释的典型反例</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash"># 1 总则
+## 1.1 氩气吹扫
+```python
+# 这是代码里的注释，绝对不能被当成一级标题！
+pressure_pa = 20.0
+```
+# 2 停炉规范
+拉晶异常时必须记录炉台号。</code></pre>
+        </div>
+        <ul>
+          <li><strong>状态机解法</strong>：准备开关 <code>in_fence</code>（是否正处于 <code>```</code> 或 <code>~~~</code> 代码围栏内部）和 <code>fence_marker</code>（记录开围栏用的是反引号还是波浪号）。只要 <code>in_fence == True</code>，哪怕遇到 <code># 这是代码里的注释</code> 也原封不动收进缓冲区，等遇到配对结束围栏才整段输出为 <code>block_type="code"</code>。</li>
+          <li><strong>标题栈回退</strong>：在围栏外遇到 <code># 1 总则</code> → <code>## 1.1 氩气吹扫</code> → <code># 2 停炉规范</code> 时，沿用 Day 14 学过的章节栈 <code>heading_stack</code>——切回上级 1 级标题时，必须删掉所有更深层级（<code>k &gt; lvl</code>）的旧子标题，防止面包屑串台成 <code>"2 停炉规范 &gt; 1.1 氩气吹扫"</code>。</li>
+        </ul>
+
+        <h3>步骤 2（向上聚大块）：把同章节块装进 <code>ParentChunk</code>（<code>_group_parents</code>）</h3>
+        <p style="margin-top:0;">
+          假设手里依次收到 4 个 <code>CleanBlock</code>：① 第 3 页正文（60 tok）→ ② 第 4 页同章节正文（55 tok）→ ③ 第 4 页炉体图片 → ④ 第 6 页缝合到第 7 页的跨页参数表（<code>page_no=6, page_end=7</code>）：
+        </p>
+        <ol style="margin-top:0;">
+          <li>遇到 <code>image</code> 或空白块 → <strong>跳过</strong>（留给 Day 23 视觉大模型读图）；</li>
+          <li>遇到 <code>table</code> → 先把前面攒的正文缓冲区结算成一个 <code>ParentChunk</code>，再把这张表<strong>单独作为一个 <code>ParentChunk(block_type="table")</code></strong>，不与正文混装；</li>
+          <li>遇到普通正文/代码 → 检查是否换章节或加上新块后超过 <code>parent_max_tokens</code>（如 <code>1200</code>），超了就先结算上一块。</li>
+          <li><strong>跨页小坑（<code>page_span</code> 计算）</strong>：第 ④ 块那张从第 6 页跨到第 7 页的表格，经 Day 14 缝合后是 <strong>1 个块</strong>（<code>page_no=6, page_end=7</code>）。如果只写 <code>max(b.page_no)</code> 会把第 7 页算丢变成 <code>(6, 6)</code>！所以结束页必须取 <code>b.page_end or b.page_no</code>，才能准确算出 <code>page_span = (6, 7)</code>。</li>
+        </ol>
+
+        <h3>步骤 3（向下切正文）：两阶段递归切分与滑动窗口重叠（<code>_split_to_atoms</code> + <code>recursive_split_text</code>）</h3>
+        <p style="margin-top:0;">
+          先在父块内部做个小优化：把<strong>同页、连续、且都不是跨页缝合块（<code>page_end is None</code>）</strong>的短正文合并成一段（坐标框用 <code>_merge_bbox</code> 取最小外接矩形），减少无意义碎片；一旦换页或遇到跨页缝合块就独立切分，把精确的 <code>(page_no, page_end)</code> 传给子块。然后分两阶段把长正文切小：
+        </p>
+        <ul>
+          <li><strong>阶段 A（先拆成够小的“句子零件” <code>atoms</code>）</strong>：按分隔符优先级 <code>\n\n → \n → 。 → ； → ， → 空格 → 硬切兜底</code> 从粗到细拆。
+            <br><em>⚠️ 必防死循环</em>：假设有段 400 tokens 的长串仅末尾带 1 个句号 <code>"AAAA...。"</code>，按 <code>"。"</code> split 会返回 <code>raw_parts = ["AAAA...", ""]</code>，有效片段还是只有 1 段没变短！必须加守卫 <code>if len(raw_parts) &lt;= 1: return _split_to_atoms(text, max_tokens, sep_idx + 1)</code> 立即跳到下一级分隔符，否则原地无限递归爆栈。
+          </li>
+          <li><strong>阶段 B（拿滑动窗口 <code>win</code> 装袋并留尾巴）</strong>：假设小块上限 <code>max_tokens = 100</code>、重叠预算 <code>overlap_tokens = 30</code>。袋子里装满 <code>[句1(40), 句2(35)]</code> 后遇到 <code>句3(45)</code> 放不下，先把当前袋子输出为一块，再从头部 <code>win.pop(0)</code> 踢掉 <code>句1</code> 留下 <code>[句2]</code>。
+            <br><em>⚠️ 窗口双重出队条件</em>：如果留下的 <code>句2</code> 占 25 tokens（没超 <code>overlap=30</code>），但下一句 <code>atom = 句3</code> 占了 <strong>85 tokens</strong>，只看 <code>win &lt;= overlap_tokens</code> 不踢 <code>句2</code> 的话，<code>25 + 85 = 110 &gt; 100</code> 照样会撑爆下一块！所以出队循环必须同时检查 <code>count_tokens(win) &gt; overlap_tokens or count_tokens(win + [atom]) &gt; max_tokens</code>。
+          </li>
+        </ul>
+
+        <h3>步骤 4（向下切超大表）：表头复刻分片（<code>split_table_with_header</code> + <code>_pack_table_rows</code>）</h3>
+        <p style="margin-top:0;">
+          遇到像 Day 14 真实 21 页 PDF 里 <code>1.3.3响应状态值说明</code> 那样跨页 20 行的大表，如果整表超过了小块预算，普通切分会把第 1 行的列名丢在第一片里。
+        </p>
+        <ul>
+          <li><strong>Markdown 管道表（MinerU 4.4.6 主力输出）</strong>：抽出 <code>| 代码 | 说明 |</code> 和 <code>| --- | --- |</code> 两行作为固定表头（连同表前说明文字 <code>prefix</code>），然后把其余数据行通过 <code>_pack_table_rows</code> 按预算分批，每片顶部都自动复制一遍表头；</li>
+          <li><strong>HTML <code>&lt;table&gt;</code>（复杂合并单元格或存量 2.x）</strong>：正则抽出所有 <code>&lt;tr&gt;...&lt;/tr&gt;</code>，保留首行表头 <code>rows[0]</code>，其余行分批包回合法的 <code>&lt;table&gt;{hdr}{batch}&lt;/table&gt;</code>。</li>
+        </ul>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 完整落地代码：<code>rag/chunker.py</code> 与 21 页真实样本实跑效果</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          直接复用 Day 14 已落盘并实跑验过的 <code>CleanBlock</code> / <code>LoadedDocument</code>，保持 <code>page_end</code> 等字段全链路唯一真实来源：
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/chunker.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from functools import lru_cache
+
+from solar_cz_ai.rag.mineru_loader import CleanBlock, LoadedDocument
+from solar_cz_ai.schemas.rag_chunk import (
+    ChildChunk,
+    ChunkingResult,
+    DocAccessMeta,
+    ParentChunk,
+    make_deterministic_uuid,
+)
+
+# 递归语义切分的分隔符优先级：先保段落与完整句，实在超长再退到分句、逗号、空格
+SEPARATORS: tuple[str, ...] = (
+    "\n\n",
+    "\n",
+    "。",
+    "；",
+    "！",
+    "？",
+    ". ",
+    "; ",
+    "，",
+    ", ",
+    " ",
+)
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+_FENCE_RE = re.compile(r"^(`{3,}|~{3,})")
+_TR_RE = re.compile(r"&lt;tr\b[^&gt;]*&gt;.*?&lt;/tr&gt;", re.IGNORECASE | re.DOTALL)
+_FALLBACK_TOK_RE = re.compile(r"[A-Za-z0-9_]{1,4}|[\u4e00-\u9fff]|[^\sA-Za-z0-9_\u4e00-\u9fff]")
+
+
+@lru_cache(maxsize=1)
+def _get_tiktoken_enc() -&gt; object | None:
+    try:
+        import tiktoken  # type: ignore[import-not-found]
+
+        return tiktoken.get_encoding("o200k_base")
+    except Exception:
+        # 客户内网无外网且未预置 TIKTOKEN_CACHE_DIR 时，静默降级为正则估算防崩溃
+        return None
+
+
+def count_tokens(text: str) -&gt; int:
+    """优先使用 tiktoken，离线无词表缓存时自动降级到正则分词估算。"""
+    if not text:
+        return 0
+    enc = _get_tiktoken_enc()
+    if enc is not None:
+        return len(enc.encode(text))  # type: ignore[attr-defined]
+    return len(_FALLBACK_TOK_RE.findall(text))
+
+
+def _merge_bbox(a: list[float], b: list[float]) -&gt; list[float]:
+    """合并同一页内连续段落的坐标框，取最小外接矩形 [x0, y0, x1, y1]。"""
+    if len(a) == 4 and len(b) == 4:
+        return [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+    return list(a or b)
+
+
+def parse_markdown_to_blocks(md_text: str) -&gt; list[CleanBlock]:
+    """手写 Markdown 状态机：护住围栏代码块内的 # 注释，识别标题栈、表格与正文。"""
+    blocks: list[CleanBlock] = []
+    heading_stack: dict[int, str] = {}
+    lines = md_text.splitlines()
+    i, n = 0, len(lines)
+    in_fence, fence_marker = False, ""
+    code_buf: list[str] = []
+    para_buf: list[str] = []
+
+    def cur_sec() -&gt; str:
+        return " &gt; ".join(heading_stack[k] for k in sorted(heading_stack))
+
+    def flush_para() -&gt; None:
+        txt = "\n".join(para_buf).strip()
+        para_buf.clear()
+        if txt:
+            blocks.append(
+                CleanBlock(block_type="text", page_no=1, section_path=cur_sec(), content=txt)
+            )
+
+    while i &lt; n:
+        line = lines[i]
+        stripped = line.strip()
+        fence_m = _FENCE_RE.match(stripped)
+        if fence_m:
+            marker = fence_m.group(1)
+            if not in_fence:
+                # 进入 ``` / ~~~ 代码围栏：先把前面累积的正文落块，再开启围栏保护
+                flush_para()
+                in_fence, fence_marker = True, marker
+                code_buf = [line]
+            elif stripped.startswith(fence_marker[0] * len(fence_marker)):
+                # 遇到配对结束围栏：整段输出为 code 块并关闭保护开关
+                code_buf.append(line)
+                blocks.append(
+                    CleanBlock(
+                        block_type="code",
+                        page_no=1,
+                        section_path=cur_sec(),
+                        content="\n".join(code_buf),
+                    )
+                )
+                code_buf.clear()
+                in_fence, fence_marker = False, ""
+            else:
+                code_buf.append(line)
+            i += 1
+            continue
+
+        if in_fence:
+            # 围栏内部原样保留（防止代码里的 # 注释被误判为 Markdown 标题）
+            code_buf.append(line)
+            i += 1
+            continue
+
+        hm = _HEADING_RE.match(line)
+        if hm:
+            flush_para()
+            lvl = len(hm.group(1))
+            title_txt = hm.group(2).strip()
+            heading_stack[lvl] = title_txt
+            # 切到平级或更高级标题时，清掉所有更深层级的旧子标题，防止面包屑串台
+            for deeper in [k for k in heading_stack if k &gt; lvl]:
+                del heading_stack[deeper]
+            blocks.append(
+                CleanBlock(block_type="title", page_no=1, section_path=cur_sec(), content=title_txt)
+            )
+            i += 1
+            continue
+
+        if "&lt;table" in stripped.lower():
+            flush_para()
+            tbl_lines = [line]
+            while i + 1 &lt; n and "&lt;/table&gt;" not in lines[i].lower():
+                i += 1
+                tbl_lines.append(lines[i])
+            blocks.append(
+                CleanBlock(
+                    block_type="table",
+                    page_no=1,
+                    section_path=cur_sec(),
+                    content="\n".join(tbl_lines).strip(),
+                )
+            )
+            i += 1
+            continue
+
+        if (
+            stripped.startswith("|")
+            and i + 1 &lt; n
+            and "|" in lines[i + 1]
+            and "-" in lines[i + 1]
+        ):
+            flush_para()
+            tbl_lines = [line, lines[i + 1]]
+            i += 2
+            while i &lt; n and lines[i].strip().startswith("|"):
+                tbl_lines.append(lines[i])
+                i += 1
+            blocks.append(
+                CleanBlock(
+                    block_type="table",
+                    page_no=1,
+                    section_path=cur_sec(),
+                    content="\n".join(tbl_lines).strip(),
+                )
+            )
+            continue
+
+        if not stripped:
+            flush_para()
+        else:
+            para_buf.append(line)
+        i += 1
+
+    if code_buf:
+        blocks.append(
+            CleanBlock(
+                block_type="code",
+                page_no=1,
+                section_path=cur_sec(),
+                content="\n".join(code_buf),
+            )
+        )
+    flush_para()
+    return blocks
+
+
+def _split_to_atoms(text: str, max_tokens: int, sep_idx: int = 0) -&gt; list[str]:
+    """第一阶段：按分隔符优先级把超长文本逐级拆成都不超过 max_tokens 的语义原子片段。"""
+    text = text.strip()
+    if not text:
+        return []
+    if count_tokens(text) &lt;= max_tokens:
+        return [text]
+    if sep_idx &gt;= len(SEPARATORS):
+        # 所有语义标点都切不动（如超长序列号/Base64），按估算字符步长硬切兜底
+        step = max(20, int(len(text) * max_tokens / max(1, count_tokens(text))) - 2)
+        return [text[j : j + step] for j in range(0, len(text), step)]
+
+    sep = SEPARATORS[sep_idx]
+    raw_parts = text.split(sep)
+    # 关键防爆栈守卫：未切出多段（含仅末尾带 1 个分隔符的情况）必须跳到下一级更细分隔符
+    if len(raw_parts) &lt;= 1:
+        return _split_to_atoms(text, max_tokens, sep_idx + 1)
+
+    atoms: list[str] = []
+    for idx, part in enumerate(raw_parts):
+        # 把句号、分号等非空白标点粘回前一句末尾，保住原句语气与边界
+        piece = f"{part}{sep}" if idx &lt; len(raw_parts) - 1 and sep.strip() else part
+        piece = piece.strip()
+        if not piece:
+            continue
+        if count_tokens(piece) &lt;= max_tokens:
+            atoms.append(piece)
+        else:
+            atoms.extend(_split_to_atoms(piece, max_tokens, sep_idx + 1))
+    return atoms
+
+
+def recursive_split_text(text: str, max_tokens: int, overlap_tokens: int) -&gt; list[str]:
+    """第二阶段：滑动窗口打包语义原子，并通过双重约束保留 Overlap 上下文。"""
+    atoms = _split_to_atoms(text, max_tokens)
+    if not atoms:
+        return []
+    chunks: list[str] = []
+    win: list[str] = []
+    for atom in atoms:
+        candidate = "\n".join([*win, atom]) if "\n" in atom else " ".join([*win, atom])
+        if win and count_tokens(candidate) &gt; max_tokens:
+            chunks.append("\n".join(win) if any("\n" in x for x in win) else " ".join(win))
+            # 双重出队条件：既要把残留尾巴压到 overlap_tokens 以内，又要确保加上新句不超 max_tokens
+            while win and (
+                count_tokens(" ".join(win)) &gt; overlap_tokens
+                or count_tokens(" ".join([*win, atom])) &gt; max_tokens
+            ):
+                win.pop(0)
+        win.append(atom)
+    if win:
+        chunks.append("\n".join(win) if any("\n" in x for x in win) else " ".join(win))
+    return chunks
+
+
+def _pack_table_rows(
+    rows: list[str],
+    max_tokens: int,
+    *,
+    render: Callable[[list[str]], str],
+) -&gt; list[str]:
+    """按完整数据行打包表格分片，每批都通过 render 自动拼回前置表题与表头。"""
+    pieces: list[str] = []
+    batch: list[str] = []
+    for row in rows:
+        candidate = render([*batch, row])
+        if batch and count_tokens(candidate) &gt; max_tokens:
+            pieces.append(render(batch))
+            batch = [row]
+        else:
+            batch.append(row)
+    if batch:
+        pieces.append(render(batch))
+    return pieces
+
+
+def split_table_with_header(table_text: str, max_tokens: int) -&gt; list[str]:
+    """超长表格分片时每片自动复刻表头，兼容 Markdown 管道表与 MinerU HTML &lt;table&gt;。"""
+    if count_tokens(table_text) &lt;= max_tokens:
+        return [table_text]
+
+    if "&lt;table" in table_text.lower():
+        prefix = table_text[: table_text.lower().find("&lt;table")].strip()
+        rows = _TR_RE.findall(table_text)
+        if len(rows) &gt; 1:
+            hdr, data_rows = rows[0], rows[1:]
+            return _pack_table_rows(
+                data_rows,
+                max_tokens,
+                render=lambda batch: (
+                    f"{prefix}\n&lt;table&gt;{hdr}{''.join(batch)}&lt;/table&gt;".strip()
+                ),
+            )
+
+    lines = [ln for ln in table_text.splitlines() if ln.strip()]
+    pipe_idx = next((idx for idx, ln in enumerate(lines) if ln.strip().startswith("|")), -1)
+    if pipe_idx != -1 and pipe_idx + 2 &lt; len(lines):
+        # 保留表前的文字说明，并把表头行 + 分隔行一起作为每片固定前缀
+        prefix = "\n".join(lines[:pipe_idx]).strip()
+        hdr_block = "\n".join(lines[pipe_idx : pipe_idx + 2])
+        data_rows = lines[pipe_idx + 2 :]
+        return _pack_table_rows(
+            data_rows,
+            max_tokens,
+            render=lambda batch: (
+                f"{prefix}\n{hdr_block}\n" + "\n".join(batch)
+                if prefix
+                else f"{hdr_block}\n" + "\n".join(batch)
+            ),
+        )
+
+    return recursive_split_text(table_text, max_tokens=max_tokens, overlap_tokens=0)
+
+
+class ParentChildChunker:
+    """企业级两级父子切分器：Parent 喂大模型保上下文，Child 算向量保高精度与页码溯源。"""
+
+    def __init__(
+        self,
+        parent_max_tokens: int = 1200,
+        child_max_tokens: int = 300,
+        child_overlap_tokens: int = 50,
+    ) -&gt; None:
+        self.parent_max_tokens = parent_max_tokens
+        self.child_max_tokens = child_max_tokens
+        self.child_overlap_tokens = child_overlap_tokens
+
+    def chunk_loaded_doc(self, doc: LoadedDocument, meta: DocAccessMeta) -&gt; ChunkingResult:
+        return self.chunk_blocks(doc.blocks, meta)
+
+    def chunk_markdown(self, md_text: str, meta: DocAccessMeta) -&gt; ChunkingResult:
+        return self.chunk_blocks(parse_markdown_to_blocks(md_text), meta)
+
+    def chunk_blocks(self, blocks: list[CleanBlock], meta: DocAccessMeta) -&gt; ChunkingResult:
+        grouped_parents = self._group_parents(blocks)
+        parents: list[ParentChunk] = []
+        children: list[ChildChunk] = []
+        child_idx = 0
+
+        for p_idx, (p_type, sec_path, p_blocks) in enumerate(grouped_parents):
+            raw_text = "\n\n".join(b.content for b in p_blocks if b.content.strip())
+            # 结束页码优先取 Day 14 跨页缝合得到的 page_end，确保单张跨页表也算出完整跨度
+            start_pages = [b.page_no for b in p_blocks]
+            end_pages = [b.page_end or b.page_no for b in p_blocks]
+            parent_id = make_deterministic_uuid(f"{meta.doc_id}:p:{p_idx}:{sec_path}")
+            parents.append(
+                ParentChunk(
+                    parent_id=parent_id,
+                    doc_id=meta.doc_id,
+                    source_file=meta.source_file,
+                    parent_index=p_idx,
+                    section_path=sec_path,
+                    block_type=p_type,  # type: ignore[arg-type]
+                    page_span=(min(start_pages), max(end_pages)),
+                    raw_text=raw_text,
+                    token_count=count_tokens(raw_text),
+                    department=meta.department,
+                    clearance_level=meta.clearance_level,
+                    clearance_rank=meta.clearance_rank,
+                    workshop_scope=meta.workshop_scope,
+                )
+            )
+            for c_type, page_no, page_end, bbox, c_text in self._split_parent_to_children(
+                p_blocks, sec_path, meta.source_file
+            ):
+                sec_label = sec_path or "正文"
+                embed_txt = f"[文档: {meta.source_file} | 章节: {sec_label}]\n{c_text}"
+                chunk_id = make_deterministic_uuid(f"{meta.doc_id}:c:{child_idx}:{page_no}")
+                children.append(
+                    ChildChunk(
+                        chunk_id=chunk_id,
+                        parent_id=parent_id,
+                        doc_id=meta.doc_id,
+                        source_file=meta.source_file,
+                        chunk_index=child_idx,
+                        section_path=sec_path,
+                        block_type=c_type,  # type: ignore[arg-type]
+                        page_no=page_no,
+                        page_end=page_end,
+                        bbox=bbox,
+                        raw_text=c_text,
+                        embedding_text=embed_txt,
+                        token_count=count_tokens(embed_txt),
+                        department=meta.department,
+                        clearance_level=meta.clearance_level,
+                        clearance_rank=meta.clearance_rank,
+                        workshop_scope=meta.workshop_scope,
+                    )
+                )
+                child_idx += 1
+
+        return ChunkingResult(doc_id=meta.doc_id, parents=parents, children=children)
+
+    def _group_parents(
+        self, blocks: list[CleanBlock]
+    ) -&gt; list[tuple[str, str, list[CleanBlock]]]:
+        """向上聚大块：跳过 image，表格独立成父块，同章节正文/代码按预算聚合。"""
+        groups: list[tuple[str, str, list[CleanBlock]]] = []
+        buf: list[CleanBlock] = []
+        buf_sec = ""
+        buf_tokens = 0
+
+        def flush_buf() -&gt; None:
+            nonlocal buf_tokens
+            if buf and any(b.block_type != "title" for b in buf):
+                groups.append(("section_group", buf_sec, list(buf)))
+            buf.clear()
+            buf_tokens = 0
+
+        for blk in blocks:
+            if blk.block_type == "image" or not blk.content.strip():
+                # 图片块留给 Day 23 视觉大模型（VLM）读图后再回填文本
+                continue
+            if blk.block_type == "table":
+                flush_buf()
+                groups.append(("table", blk.section_path, [blk]))
+                continue
+            tok = count_tokens(blk.content)
+            # 换章节或加上新块后超 parent_max_tokens，先结算上一个父块
+            if buf and (blk.section_path != buf_sec or buf_tokens + tok &gt; self.parent_max_tokens):
+                flush_buf()
+            buf_sec = blk.section_path
+            buf.append(blk)
+            buf_tokens += tok
+        flush_buf()
+        return groups
+
+    def _split_parent_to_children(
+        self, p_blocks: list[CleanBlock], sec_path: str, source_file: str
+    ) -&gt; list[tuple[str, int, int | None, list[float], str]]:
+        """向下切子块：扣除检索头预算，合并同页单页正文，跨页块透传 page_end。"""
+        prefix_tok = count_tokens(f"[文档: {source_file} | 章节: {sec_path or '正文'}]\n")
+        eff_max = max(64, self.child_max_tokens - prefix_tok - 4)
+        out: list[tuple[str, int, int | None, list[float], str]] = []
+
+        merged_runs: list[tuple[str, int, int | None, list[float], list[str]]] = []
+        for blk in p_blocks:
+            if blk.block_type == "title":
+                continue
+            if blk.block_type in ("table", "code"):
+                merged_runs.append(
+                    (blk.block_type, blk.page_no, blk.page_end, list(blk.bbox), [blk.content])
+                )
+            elif (
+                merged_runs
+                and merged_runs[-1][0] == "text"
+                and merged_runs[-1][1] == blk.page_no
+                and merged_runs[-1][2] is None
+                and blk.page_end is None
+            ):
+                # 仅合并同页且非跨页缝合的连续正文，既减少碎片又不抹掉跨页页码边界
+                prev_type, prev_pg, prev_end, prev_box, texts = merged_runs[-1]
+                texts.append(blk.content)
+                merged_runs[-1] = (
+                    prev_type,
+                    prev_pg,
+                    prev_end,
+                    _merge_bbox(prev_box, blk.bbox),
+                    texts,
+                )
+            else:
+                merged_runs.append(
+                    ("text", blk.page_no, blk.page_end, list(blk.bbox), [blk.content])
+                )
+
+        for r_type, page_no, page_end, bbox, texts in merged_runs:
+            joined = "\n\n".join(texts).strip()
+            if not joined:
+                continue
+            if r_type == "table":
+                for piece in split_table_with_header(joined, max_tokens=eff_max):
+                    out.append(("table", page_no, page_end, bbox, piece))
+            elif r_type == "code":
+                for piece in recursive_split_text(joined, max_tokens=eff_max, overlap_tokens=0):
+                    out.append(("code", page_no, page_end, bbox, piece))
+            else:
+                for piece in recursive_split_text(
+                    joined, max_tokens=eff_max, overlap_tokens=self.child_overlap_tokens
+                ):
+                    out.append(("text", page_no, page_end, bbox, piece))
+        return out</code></pre>
+        </div>
+
+        <h3>3.1 真实 21 页样本端到端联调脚本与实测输出</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · 验证 Day 14 真实 MinerU 4.4.6 JSON → Parent/Child 切分与表头复刻</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">from pathlib import Path
+from solar_cz_ai.rag.chunker import ParentChildChunker
+from solar_cz_ai.rag.mineru_loader import load_mineru_json
+from solar_cz_ai.schemas.rag_chunk import DocAccessMeta
+
+doc = load_mineru_json(Path("tests/fixtures/sms_api_mineru_4_4_6.json"))
+meta = DocAccessMeta(
+    doc_id="sms_api_v1",
+    source_file="sms_api.pdf",
+    clearance_level="L1_PUBLIC",
+    workshop_scope="ALL",
+)
+chunker = ParentChildChunker(
+    parent_max_tokens=1200, child_max_tokens=240, child_overlap_tokens=30
+)
+res = chunker.chunk_loaded_doc(doc, meta)
+
+print(f"Parent 数量: {len(res.parents)}, Child 数量: {len(res.children)}")
+for p in res.parents[:4]:
+    print(
+        f"[Parent #{p.parent_index}] type={p.block_type} "
+        f"pages={p.page_span} tok={p.token_count} sec={p.section_path}"
+    )
+
+sec_1_3_3 = "1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.3响应状态值说明"
+tbl_children = [c for c in res.children if c.block_type == "table" and c.section_path == sec_1_3_3]
+print(f"--- 1.3.3 跨页表共拆成 {len(tbl_children)} 个 Child ---")
+for c in tbl_children:
+    print(
+        f"  [Child #{c.chunk_index}] p_idx={c.parent_id[:8]}.. pg={c.page_no}-{c.page_end} "
+        f"type={c.block_type} tok={c.token_count}"
+    )
+print("--- 1.3.3 表格第 2 分片预览（已自动复刻表头）---")
+print(tbl_children[1].raw_text)</code></pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>text · 实测控制台输出</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash">Parent 数量: 48, Child 数量: 76
+[Parent #0] type=section_group pages=(2, 4) tok=27 sec=短信平台接口说明 &gt; 目录
+[Parent #1] type=section_group pages=(4, 4) tok=83 sec=说明:接口部分提供 http 和 https 方式接口的支持，客户可以根据自身需求选择相应接口
+[Parent #2] type=section_group pages=(4, 4) tok=57 sec=1 普通短信发送
+[Parent #3] type=section_group pages=(4, 4) tok=259 sec=1 普通短信发送 &gt; 1.1接口地址
+--- 1.3.3 跨页表共拆成 3 个 Child ---
+  [Child #14] p_idx=39dbb34d.. pg=6-7 type=table tok=215
+  [Child #15] p_idx=39dbb34d.. pg=6-7 type=table tok=229
+  [Child #16] p_idx=39dbb34d.. pg=6-7 type=table tok=82
+--- 1.3.3 表格第 2 分片预览（已自动复刻表头）---
+| 代码 | 说明 |
+| --- | --- |
+| 109 | 无发送额度（该用户可用短信数已使用完） |
+| 110 | 不在发送时间内 |
+| 111 | 超出该账户当月发送额度限制 |
+| 112 | 无此产品，用户没有订购该产品 |
+| 113 | extno格式错（非数字或者长度不对） |
+| 115 | 自动审核驳回 |
+| 116 | 签名不合法，未带签名（用户必须带签名的前提下） |
+| 117 | IP地址认证错,请求调用的IP地址不是系统登记的IP地址 |
+| 118 | 用户没有相应的发送权限 |</code></pre>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 6 条单测 <code>tests/test_chunker.py</code> 与动手验收清单</h2>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/tests/test_chunker.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+from solar_cz_ai.rag.chunker import ParentChildChunker
+from solar_cz_ai.rag.mineru_loader import CleanBlock, LoadedDocument, load_mineru_json
+from solar_cz_ai.schemas.rag_chunk import DocAccessMeta
+
+FIXTURE_PATH = Path(__file__).parent / "fixtures" / "sms_api_mineru_4_4_6.json"
+
+
+def test_markdown_fence_and_heading_stack() -&gt; None:
+    md = (
+        "# 1 总则\n"
+        "## 1.1 氩气吹扫\n"
+        "```python\n"
+        "# 这是代码注释，不能被误切为一级标题\n"
+        "pressure_pa = 20.0\n"
+        "```\n"
+        "# 2 停炉规范\n"
+        "拉晶异常时必须记录炉台号。\n"
+    )
+    meta = DocAccessMeta(doc_id="sop_01", source_file="sop.md")
+    res = ParentChildChunker(parent_max_tokens=500, child_max_tokens=150).chunk_markdown(md, meta)
+
+    assert len(res.parents) == 2
+    assert res.parents[0].section_path == "1 总则 &gt; 1.1 氩气吹扫"
+    assert res.parents[1].section_path == "2 停炉规范"
+    assert res.children[0].block_type == "code"
+    assert "# 这是代码注释" in res.children[0].raw_text
+
+
+def test_recursive_split_overlap_and_long_sentence_fallback() -&gt; None:
+    long_text = (
+        "单晶炉引晶阶段需持续监控液面温度波动，防止位错产生影响成晶率。"
+        "当副室真空度高于20Pa时必须立即暂停拉速提拉并执行氩气分段吹扫流程。"
+        "连续出现三次断线时应通知工艺工程师核对主加热器功率曲线与热场位置。"
+        + "A" * 400
+    )
+    meta = DocAccessMeta(doc_id="sop_02", source_file="sop.md")
+    res = ParentChildChunker(
+        parent_max_tokens=800, child_max_tokens=90, child_overlap_tokens=18
+    ).chunk_markdown(f"## 2.1 断线处置\n{long_text}", meta)
+
+    assert len(res.children) &gt;= 3
+    assert all(c.token_count &lt;= 90 for c in res.children)
+    assert any("AAAA" in c.raw_text for c in res.children)
+
+
+def test_oversized_markdown_and_html_table_repeat_header() -&gt; None:
+    md_rows = "\n".join(
+        f"| ALM-{i:03d} | 晶盛 | 加热器功率波动异常超限处置第{i}条 |" for i in range(1, 16)
+    )
+    md_table = f"| 报警码 | 厂商 | 处置动作 |\n| :--- | :--- | :--- |\n{md_rows}"
+    html_rows = "".join(
+        f"&lt;tr&gt;&lt;td&gt;SC-{i:03d}&lt;/td&gt;&lt;td&gt;松瓷&lt;/td&gt;&lt;td&gt;炉压超限{i}&lt;/td&gt;&lt;/tr&gt;" for i in range(1, 14)
+    )
+    html_table = (
+        "表 3-2 报警对照\n"
+        f"&lt;table&gt;&lt;tr&gt;&lt;th&gt;代码&lt;/th&gt;&lt;th&gt;厂商&lt;/th&gt;&lt;th&gt;说明&lt;/th&gt;&lt;/tr&gt;{html_rows}&lt;/table&gt;"
+    )
+
+    chunker = ParentChildChunker(
+        parent_max_tokens=900, child_max_tokens=120, child_overlap_tokens=20
+    )
+    meta = DocAccessMeta(doc_id="alarm_tbl", source_file="alarm.pdf")
+    res_md = chunker.chunk_markdown(f"## 3.1 晶盛报警\n{md_table}", meta)
+    res_html = chunker.chunk_blocks(
+        [CleanBlock(block_type="table", page_no=5, section_path="3.2 松瓷", content=html_table)],
+        meta,
+    )
+
+    assert len(res_md.children) &gt;= 2
+    assert all("| 报警码 | 厂商 | 处置动作 |" in c.raw_text for c in res_md.children)
+    assert len(res_html.children) &gt;= 2
+    assert all(
+        "&lt;tr&gt;&lt;th&gt;代码&lt;/th&gt;&lt;th&gt;厂商&lt;/th&gt;&lt;th&gt;说明&lt;/th&gt;&lt;/tr&gt;" in c.raw_text
+        for c in res_html.children
+    )
+
+
+def test_mineru_cross_page_preserves_page_no_bbox_and_rbac() -&gt; None:
+    doc = LoadedDocument(
+        doc_name="recipe_secret",
+        total_pages=7,
+        avg_chars_per_page=300.0,
+        blocks=[
+            CleanBlock(
+                block_type="text",
+                page_no=3,
+                section_path="2 工艺配方 &gt; 2.1 复投拉速",
+                content="第3页正文：复投阶段起始拉速控制在 1.15 mm/min，保持热场稳定。" * 3,
+                bbox=[0.1, 0.2, 0.9, 0.4],
+            ),
+            CleanBlock(
+                block_type="text",
+                page_no=4,
+                section_path="2 工艺配方 &gt; 2.1 复投拉速",
+                content="第4页正文：转入等径后需结合液口距传感器实时微调氩气流量。" * 3,
+                bbox=[0.1, 0.1, 0.9, 0.3],
+            ),
+            CleanBlock(
+                block_type="table",
+                page_no=6,
+                page_end=7,
+                section_path="2 工艺配方 &gt; 2.2 跨页参数表",
+                content="| 参数 | 数值 |\n| --- | --- |\n| 功率 | 98.5kW |",
+                bbox=[0.08, 0.25, 0.92, 0.85],
+            ),
+        ],
+    )
+    meta = DocAccessMeta(
+        doc_id="recipe_1800",
+        source_file="recipe_1800.pdf",
+        clearance_level="L3_PROCESS_SECRET",
+        workshop_scope="WS-01",
+    )
+    chunker = ParentChildChunker(
+        parent_max_tokens=1200, child_max_tokens=100, child_overlap_tokens=15
+    )
+    res = chunker.chunk_loaded_doc(doc, meta)
+
+    assert len(res.parents) == 2
+    assert res.parents[0].page_span == (3, 4)
+    assert res.parents[1].page_span == (6, 7)
+    text_pages = {c.page_no for c in res.children if c.block_type == "text"}
+    assert text_pages == {3, 4}
+    assert all(c.clearance_rank == 3 and c.workshop_scope == "WS-01" for c in res.children)
+    assert any(c.page_no == 4 and c.bbox == [0.1, 0.1, 0.9, 0.3] for c in res.children)
+    tbl_children = [c for c in res.children if c.block_type == "table"]
+    assert len(tbl_children) == 1
+    assert tbl_children[0].page_no == 6
+    assert tbl_children[0].page_end == 7
+
+
+def test_deterministic_uuid5_idempotency() -&gt; None:
+    md = "## 1.1 规范\n当副室真空度高于 20Pa 时，立即暂停拉速。"
+    meta = DocAccessMeta(doc_id="sop_idem", source_file="sop.md")
+    chunker = ParentChildChunker()
+    r1 = chunker.chunk_markdown(md, meta)
+    r2 = chunker.chunk_markdown(md, meta)
+
+    assert [p.parent_id for p in r1.parents] == [p.parent_id for p in r2.parents]
+    assert [c.chunk_id for c in r1.children] == [c.chunk_id for c in r2.children]
+    assert uuid.UUID(r1.children[0].chunk_id).version == 5
+
+
+def test_end_to_end_mineru_4_4_6_fixture_to_chunks() -&gt; None:
+    doc = load_mineru_json(FIXTURE_PATH)
+    meta = DocAccessMeta(
+        doc_id="sms_api_v1",
+        source_file="sms_api.pdf",
+        clearance_level="L1_PUBLIC",
+        workshop_scope="ALL",
+    )
+    res = ParentChildChunker(
+        parent_max_tokens=1200,
+        child_max_tokens=240,
+        child_overlap_tokens=30,
+    ).chunk_loaded_doc(doc, meta)
+
+    assert len(res.parents) &gt; 0
+    assert len(res.children) &gt; len(res.parents)
+
+    sec_1_3_3 = "1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.3响应状态值说明"
+    tbl_parents = [
+        p for p in res.parents if p.block_type == "table" and p.section_path == sec_1_3_3
+    ]
+    assert len(tbl_parents) == 1
+    assert tbl_parents[0].page_span == (6, 7)
+
+    tbl_children = [
+        c for c in res.children if c.block_type == "table" and c.section_path == sec_1_3_3
+    ]
+    assert len(tbl_children) &gt;= 2
+    assert all(c.page_no == 6 and c.page_end == 7 for c in tbl_children)
+    assert all("| 代码 | 说明 |\n| --- | --- |" in c.raw_text for c in tbl_children)
+
+    stitched_children = [
+        c
+        for c in res.children
+        if c.block_type == "text"
+        and c.section_path == "1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.1文本格式说明"
+        and "或者提交时needstatus 不等于 true" in c.raw_text
+    ]
+    assert len(stitched_children) == 1
+    assert stitched_children[0].page_no == 5
+    assert stitched_children[0].page_end == 6</code></pre>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">✅ 今日 3 步动手验收清单</div>
+          <ol style="margin:6px 0 0;padding-left:20px;">
+            <li>进入 <code>d:\study\ai\stage2_code</code>，对照上面的 4 步拆解阅读 <code>schemas/rag_chunk.py</code>、<code>rag/chunker.py</code> 与 <code>tests/test_chunker.py</code>（如需精确分词可补装 <code>uv add tiktoken</code>）；</li>
+            <li>用 Day 14 真实 MinerU 4.4.6 JSON（<code>tests/fixtures/sms_api_mineru_4_4_6.json</code>）跑通端到端切分，核对 <code>ParentChunk.page_span</code>、<code>ChildChunk.page_end</code> 与自动复刻表头的表格子块；</li>
+            <li>运行 <code>uv run pytest tests/test_chunker.py -v</code>（6 passed）与 <code>uv run ruff check src/solar_cz_ai/schemas/rag_chunk.py src/solar_cz_ai/rag/chunker.py tests/test_chunker.py</code>（0 告警）。</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 面试场景自测（点击判对错）</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 用户搜“复投阶段真空度异常怎么处理”，Qdrant Top-6 召回了同一章节下的 4 个相邻 <code>ChildChunk</code>（<code>parent_id</code> 相同），回表组装 Prompt 时该怎么处理？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 直接把 4 个 Child 对应的 ParentChunk 全部原样拼接 4 遍喂给大模型，增强记忆权重</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 按检索召回优先级对 <code>parent_id</code> 做保序去重，只把同一份 ParentChunk 喂给 LLM 一次，既省下 3 倍无效 Token 与 TTFT 延迟，也不挤占后面补充证据的窗口</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 丢弃所有重复的 <code>parent_id</code>，只把这 4 条碎小的 ChildChunk 拼起来喂给大模型</button>
+          </div>
+          <div class="quiz-explain">
+            <strong>解析：</strong> 父子架构回表时“按首次最高分顺序对 <code>parent_id</code> 去重”是标准必考点，直接关系到上下文窗口利用率和推理延迟。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 手写按 Markdown <code>#</code> 切分技术文档，以及切分 MinerU 解析出来的表格时，最容易踩哪两个线上事故？怎么根治？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="true">A. 一是代码块里的 <code># Python 注释</code> 被误当成标题腰斩代码块（用状态机追踪 <code>in_fence</code> 围栏开关护住）；二是超长表按字数切分后下半截丢失列名或截断 <code>&lt;tr&gt;</code> 标签（按整行分组并在每片自动复刻表头）</button>
+            <button class="quiz-opt" type="button" data-correct="false">B. 只要把所有 <code>#</code> 替换成空格，并把表格全部转成纯文本字符串即可完全解决</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 把 Chunk Size 设为 5000 tokens 就能绕开一切代码块和表格切分问题</button>
+          </div>
+          <div class="quiz-explain">
+            <strong>解析：</strong> 工业 SOP 与研发手册同时存在代码块、参数表与跨页表，手写切分器必须守住围栏状态机与表头复刻两条防线。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./01_chunking_strategies_and_metadata.html">← 上一篇：01 切分全流程与数据结构</a>
+        <a class="footer-btn" href="../../index.html">返回学习中心首页 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+</body>
+</html>

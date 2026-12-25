@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 15 - 01｜洗干净的文档为什么还会“搜不准、答不全”？文档切分全流程、核心参数与数据结构设计</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .viz-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      padding: 14px 18px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+    .viz-slider-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.88rem;
+      color: var(--text-strong);
+      font-weight: 600;
+    }
+    .viz-slider-group input[type="range"] {
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .viz-stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .viz-stat {
+      font-size: 0.85rem;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: var(--bg-soft);
+      border: 1px solid var(--border);
+      color: var(--text-strong);
+    }
+    .chunk-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 12px;
+    }
+    .chunk-card {
+      background: var(--card);
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+      font-size: 0.88rem;
+      line-height: 1.6;
+    }
+    .chunk-card.is-parent {
+      border-left: 4px solid var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 28%, var(--card));
+    }
+    .chunk-card.is-warn {
+      border-left: 4px solid var(--red);
+    }
+    .chunk-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--muted);
+      border-bottom: 1px dashed var(--border);
+      padding-bottom: 5px;
+    }
+    .chunk-body {
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: var(--font-sans);
+    }
+    .ov-mark {
+      background: var(--amber-soft);
+      border-bottom: 2px solid var(--amber);
+      color: var(--text-strong);
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+    .prefix-mark {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 7px;
+      border-radius: 5px;
+      margin-bottom: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day14/01_pdf_etl_tools_and_hardware.html">Day 14 文档解析</a>
+        <a class="nav-pill active" href="./01_chunking_strategies_and_metadata.html">01 切分全流程与数据结构</a>
+        <a class="nav-pill" href="./02_handwritten_parent_child_chunker.html">02 手写切分器实现</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 15 · 01（【手写级】切分全流程、参数体系与数据结构契约）</span>
+        </div>
+        <h1>洗干净的文档为什么还会“搜不准、答不全”？文档切分全流程、核心参数与数据结构设计</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 已核验【核验回执】</div>
+          <p style="margin:0;">本篇数据结构 <code>stage2_code/src/solar_cz_ai/schemas/rag_chunk.py</code> 已与 Day 14 <strong>MinerU 4.4.6</strong> <code>mineru_loader.py</code> 对齐，并在真实 21 页样本上通过 <code>uv run pytest</code>（28 passed）与 <code>uv run ruff check</code>（0 告警）。</p>
+        </div>
+        <p class="hero-lead">
+          <strong>30 秒前情回忆：</strong>昨天（Day 14）我们用 MinerU 4.4.6 把复杂 PDF 洗成了干净的 <code>LoadedDocument</code>，里面是一个个标准块 <code>CleanBlock</code>（自带文本、页码 <code>page_no</code> / <code>page_end</code>、坐标 <code>bbox</code> 和章节路径 <code>section_path</code>）；Day 1 则学过向量搜索是把文本用 <strong>Embedding 模型</strong>算成数字向量再按相似度检索。<br/>
+          今天不碰任何重型框架，我们按从头到尾的顺读顺序走完：<strong>直接搜为什么翻车 → 行业标准 4 步解决流程 → 每一步的参数与工程字段 → 全懂之后再看企业分工、主流方案对比与显卡账本</strong>。
+        </p>
+        <div class="meta-row">
+          <span>🎯 能力定位：<strong>【手写级】</strong>（零框架黑盒，吃透切分与权限契约）</span>
+          <span>📁 落地代码：<code>stage2_code/src/solar_cz_ai/schemas/rag_chunk.py</code></span>
+          <span>📄 同名笔记：<a href="./01_chunking_strategies_and_metadata.md">01_chunking_strategies_and_metadata.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 为什么不能直接拿整篇文档去搜索？先看痛点与行业标准 4 步流程</h2>
+        <p style="margin-top:0;">
+          假设昨天 MinerU 刚帮你洗出一份 12 页的《Solar-CZ 单晶炉复投阶段 SOP 与报警手册》，如果直接拿去搜，新手最容易踩下面 3 个坑：
+        </p>
+        <ol style="margin-top:0;">
+          <li><strong>整篇文档算 1 个向量（“一锅粥”稀释）</strong>：12 页混了十几个小节和 20 条报警码，硬压成 1 条向量后语义被平均稀释，单问某个报警阈值时，匹配分甚至不如另一篇字数很少的无关短文档；</li>
+          <li><strong>按固定 300 字暴力一刀切（腰斩因果 + 丢表头）</strong>：一刀劈断“当副室真空度高于 20Pa 时 // 必须立即暂停拉速”；更惨的是跨页表第 10 行单独搜出来时，表头留在了上一块；</li>
+          <li><strong>“搜得准”要求短，而“答得全”要求长</strong>：算向量希望越短越纯，但大模型回答问题时需要完整的前后文前提和整张表格。</li>
+        </ol>
+
+        <h3>1.1 传统硬切 vs 行业标准 4 步解决流程（先看全局地图）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th>传统暴力硬切做法</th>
+              <th>行业标准结构化切分流程</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>切分依据</strong></td>
+              <td>只看总字符数，到 300 字就硬砍一刀</td>
+              <td>先按章节和表格边界分组，再按语义标点（句号/换行）切分，并留一段重叠上下文</td>
+            </tr>
+            <tr>
+              <td><strong>表格处理</strong></td>
+              <td>和正文混在一起按字数劈开，表头和数据行分离</td>
+              <td>表格单独保护；若表格本身实在太长必须拆片，每片头部自动复制一份表头</td>
+            </tr>
+            <tr>
+              <td><strong>块大小策略</strong></td>
+              <td>只有一种尺寸：切太小答不全，切太大搜不准</td>
+              <td><strong>大块管完整上下文（喂大模型），小块管精准匹配（算向量）</strong>，小块记住自己属于哪个大块</td>
+            </tr>
+            <tr>
+              <td><strong>附带信息</strong></td>
+              <td>只有一段孤零零的纯文字</td>
+              <td>每块都带上来源文档/章节提示、原 PDF 页码坐标和用户访问权限标签</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="svg-wrap" style="margin-top:14px;">
+          <svg viewBox="0 0 960 220" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arr-d15" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+              </marker>
+            </defs>
+            <line x1="158" y1="110" x2="210" y2="110" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d15)"/>
+            <path d="M 280 76 L 280 42 L 368 42" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-d15)"/>
+            <path d="M 350 110 L 408 68" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-d15)"/>
+            <path d="M 350 118 L 408 158" fill="none" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-d15)"/>
+            <line x1="572" y1="64" x2="620" y2="64" stroke="#059669" stroke-width="2" marker-end="url(#arr-d15)"/>
+            <line x1="572" y1="160" x2="620" y2="160" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-d15)"/>
+            <path d="M 792 64 L 832 95" fill="none" stroke="#6366f1" stroke-width="2" marker-end="url(#arr-d15)"/>
+            <path d="M 792 160 L 832 128" fill="none" stroke="#6366f1" stroke-width="2" marker-end="url(#arr-d15)"/>
+
+            <rect x="10" y="76" width="148" height="68" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.8"/>
+            <text x="84" y="102" text-anchor="middle" font-size="11" font-weight="700" fill="#1e293b">输入：CleanBlock</text>
+            <text x="84" y="121" text-anchor="middle" font-size="9.5" fill="#475569">正文 / 代码 / 表格 / 图片</text>
+
+            <rect x="212" y="76" width="138" height="68" rx="8" fill="#fef3c7" stroke="#d97706" stroke-width="1.8"/>
+            <text x="281" y="100" text-anchor="middle" font-size="10.5" font-weight="700" fill="#78350f">1. 分支过滤与分流</text>
+            <text x="281" y="118" text-anchor="middle" font-size="9.5" fill="#92400e">图片？→ 跳过待视觉</text>
+            <text x="281" y="133" text-anchor="middle" font-size="9.5" fill="#92400e">表格 vs 正文分路</text>
+
+            <rect x="370" y="10" width="170" height="32" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2"/>
+            <text x="455" y="30" text-anchor="middle" font-size="9.5" fill="#475569">图片：留给 Day 23 VLM</text>
+
+            <rect x="410" y="48" width="162" height="50" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+            <text x="491" y="69" text-anchor="middle" font-size="10.5" font-weight="700" fill="#064e3b">Yes（表格）：独立大块</text>
+            <text x="491" y="85" text-anchor="middle" font-size="9.5" fill="#047857">整表保护不混入正文</text>
+
+            <rect x="410" y="132" width="162" height="56" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+            <text x="491" y="155" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0c4a6e">No（正文/代码）：</text>
+            <text x="491" y="172" text-anchor="middle" font-size="9.5" fill="#0369a1">按同章节聚成完整大块</text>
+
+            <rect x="622" y="38" width="170" height="54" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+            <text x="707" y="59" text-anchor="middle" font-size="10" font-weight="700" fill="#064e3b">2. 超预算？按行拆表</text>
+            <text x="707" y="76" text-anchor="middle" font-size="9.5" fill="#047857">每片头部自动复刻表头</text>
+
+            <rect x="622" y="132" width="170" height="56" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+            <text x="707" y="153" text-anchor="middle" font-size="10" font-weight="700" fill="#0c4a6e">2. 超预算？按句拆小块</text>
+            <text x="707" y="170" text-anchor="middle" font-size="9.5" fill="#0369a1">按段落/句号拆 + 留重叠</text>
+
+            <rect x="834" y="72" width="118" height="82" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+            <text x="893" y="96" text-anchor="middle" font-size="10.5" font-weight="700" fill="#312e81">3-4. 补字段并输出</text>
+            <text x="893" y="114" text-anchor="middle" font-size="9" fill="#4338ca">拼检索头 / 留页码框</text>
+            <text x="893" y="129" text-anchor="middle" font-size="9" fill="#4338ca">挂权限 / 算确定 UUID</text>
+            <text x="893" y="144" text-anchor="middle" font-size="9" fill="#4338ca">输出大小两层块</text>
+          </svg>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 顺着流程图，把这 4 步里的核心知识逐一拆透</h2>
+
+        <h3>2.1 切多大、怎么留上下文？—— Token 计数、<code>Chunk Size</code> 与 <code>Overlap</code> <span class="tier-pill pill-red">核心必会</span></h3>
+        <p style="margin-top:0;">
+          <strong>2 句话回忆基础（Day 1）</strong>：大模型和 Embedding 模型都不是按“几个汉字”算长度，而是按 <strong>Token</strong>（模型分词后的最小词元：常见 1 个汉字约 1～1.5 个 Token，英文单词约 1 个 Token）算容量。所以切分预算统一用 Token 数控制，而不用字符数硬凑。
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · 3 行调用开源分词库 tiktoken 精确数 Token</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">import tiktoken
+enc = tiktoken.get_encoding("o200k_base")
+token_count = len(enc.encode("当副室真空度高于 20Pa 时"))</code></pre>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">⚠️ FDE 内网离线部署暗坑：<code>tiktoken</code> 词表联网报错</div>
+          <p style="margin:0;">
+            <code>tiktoken.get_encoding("o200k_base")</code> 首次运行会联网下载词表缓存文件。客户内网断网环境若未提前设置 <code>TIKTOKEN_CACHE_DIR</code> 打包本地词表，程序会直接抛网络异常崩溃。因此生产级 <code>count_tokens()</code> 必须捕获异常，自动平滑降级到正则分词估算。
+          </p>
+        </div>
+
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>参数</th>
+              <th>设太小的后果</th>
+              <th>黄金推荐区间</th>
+              <th>设太大的后果</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><code>Chunk Size</code></strong><br><small>(小块目标大小)</small></td>
+              <td><code>&lt; 100 tokens</code>：句子被撕碎，丢失主语与前提条件</td>
+              <td><strong>通用正文：<code>250～350 tokens</code></strong><br><strong>密集表格：<code>300～450 tokens</code></strong><br><strong>完整大块：<code>1000～1500 tokens</code></strong></td>
+              <td><code>&gt; 800 tokens</code>（直接检索）：多主题混杂导致向量语义稀释，且拉高大模型响应延迟与成本</td>
+            </tr>
+            <tr>
+              <td><strong><code>Overlap</code></strong><br><small>(相邻块重叠)</small></td>
+              <td><code>0</code>：卡在块交界处的因果句或编号被一刀切散</td>
+              <td><strong>取小块的 <code>10%～20%</code></strong>（如 <code>40～60 tokens</code>；表格分片改用<strong>表头复刻</strong>）</td>
+              <td><code>&gt; 30%～50%</code>：向量库膨胀，Top-K 召回全被同一段话的“复读机切片”占满</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="lab-box" id="chunk-viz-root">
+          <div class="lab-header">
+            <span class="lab-title">🔬 真实 SOP 文本切块 &amp; Overlap 实时可视化对比台（基于真实字符串即时切片）</span>
+            <span class="tier-pill pill-blue">👆 切换模式或拖动滑块实时对比</span>
+          </div>
+          <div class="lab-controls">
+            <button class="btn btn-primary" type="button" data-viz-mode="hard">① 暴力定长硬切</button>
+            <button class="btn" type="button" data-viz-mode="recursive">② 递归语义 + Overlap</button>
+            <button class="btn" type="button" data-viz-mode="parent_child">③ 结构感知父子切分</button>
+          </div>
+          <div class="viz-controls">
+            <label class="viz-slider-group">
+              <span>小块上限 (字数预算)：<strong id="viz-size-val">95</strong></span>
+              <input id="viz-size-range" type="range" min="60" max="160" step="5" value="95" />
+            </label>
+            <label class="viz-slider-group">
+              <span>Overlap 重叠窗口 (字数)：<strong id="viz-ov-val">20</strong></span>
+              <input id="viz-ov-range" type="range" min="0" max="45" step="5" value="20" />
+            </label>
+          </div>
+          <div class="lab-stage">
+            <div class="viz-stats" id="viz-stats"></div>
+            <div class="chunk-grid" id="viz-output"></div>
+          </div>
+        </div>
+
+        <h3>2.2 怎么兼顾“搜得准”和“答得全”？—— 父子切分架构（Parent-Child） <span class="tier-pill pill-red">核心必会</span></h3>
+        <ul>
+          <li><strong>父块（<code>ParentChunk</code>，约 <code>1000～1500 tokens</code>）</strong>：保留完整章节段落或整张完整表格。<strong>不拿去算向量</strong>，直接按 <code>parent_id</code> 存进普通文本表，专用于最终喂给大模型看全貌。</li>
+          <li><strong>子块（<code>ChildChunk</code>，约 <code>250～350 tokens</code>）</strong>：从父块里切出来的短小精准片段，主题纯、信噪比高，用来算向量放进向量数据库（Qdrant），身上记住自己的 <code>parent_id</code>。</li>
+          <li><strong>明天（Day 16）检索怎么联动？</strong> 先拿短小精悍的 <code>ChildChunk</code> 做向量匹配（<strong>搜得准</strong>） → 顺着命中的 <code>parent_id</code> 去重取回完整 <code>ParentChunk</code> 喂给大模型（<strong>答得全</strong>） → 同时拿子块的页码和坐标在前端高亮原 PDF（<strong>能溯源</strong>）。</li>
+        </ul>
+
+        <h3>2.3 每个切块入库前还要补齐哪 4 项工程字段？ <span class="tier-pill pill-red">核心必会</span></h3>
+        <ol style="margin-top:0;">
+          <li><strong>区分 <code>embedding_text</code> 与 <code>raw_text</code></strong>：正文常写“该参数超限时必须停机”，单看这句不知道指什么参数。所以算向量时在前面拼上 <code>[文档: ... | 章节: ...]</code> 检索头作为 <code>embedding_text</code>；同时保留干净原文 <code>raw_text</code> 给前端展示和高亮匹配。</li>
+          <li><strong>保留物理页码与跨页范围</strong>：承接 Day 14 <code>mineru_loader.py</code> 的产物，子块保留 <code>page_no</code>、跨页缝合得到的 <code>page_end</code> 与 <code>bbox</code> 坐标；父块记录覆盖起止页 <code>page_span</code>。</li>
+          <li><strong>权限字段冗余下沉 + 密级转整数</strong>（<em>回忆 Day 2/3：我们在 <code>core/security.py</code> 定义过二维权限 <code>UserContext</code>，横向按车间 <code>WS-01/WS-02/ALL</code>、纵向按密级 <code>L1~L4</code></em>）：向量数据库不支持和关系库做 SQL <code>JOIN</code> 联查权限，必须把 <code>department</code> / <code>clearance_level</code> / <code>workshop_scope</code> 直接冗余抄到每条子块上；同时把密级转成整数 <code>clearance_rank</code>（1～4），检索时一条 <code>clearance_rank &lt;= 3</code> 就能一次放行 1/2/3 级、拦住 4 级。</li>
+          <li><strong>确定性 <code>uuid5</code> 主键</strong>：Qdrant 强制要求 Point ID 是合法 UUID 或无符号整数；若用随机 <code>uuid4()</code>，文档修改重跑灌库会产生双份重复脏数据。基于 <code>doc_id + chunk_index + page_no</code> 算出固定 <code>uuid5</code>，每次重跑直接原地覆盖（幂等 <code>upsert</code>）。</li>
+        </ol>
+
+        <h3>2.4 水到渠成的最终数据结构：<code>schemas/rag_chunk.py</code></h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/schemas/rag_chunk.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">from __future__ import annotations
+
+import uuid
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+ClearanceLevel = Literal[
+    "L1_PUBLIC",
+    "L2_QUALITY_EQUIP",
+    "L3_PROCESS_SECRET",
+    "L4_COST_FINANCE",
+]
+WorkshopScope = Literal["WS-01", "WS-02", "ALL"]
+
+# 将密级字符串映射为 1..4 整数，方便 Qdrant 检索时直接用 clearance_rank &lt;= N 做范围预过滤
+CLEARANCE_RANK_MAP: dict[str, int] = {
+    "L1_PUBLIC": 1,
+    "L2_QUALITY_EQUIP": 2,
+    "L3_PROCESS_SECRET": 3,
+    "L4_COST_FINANCE": 4,
+}
+
+
+def make_deterministic_uuid(key: str) -&gt; str:
+    """生成确定性 UUID5，同时满足 Qdrant Point ID 格式校验与重复灌库幂等 upsert。"""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"solar-cz:{key}"))
+
+
+class DocAccessMeta(BaseModel):
+    """文档入库时的企业级权限与来源元数据契约。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    doc_id: str = Field(min_length=1)
+    source_file: str = Field(min_length=1)
+    department: str = "process_dept"
+    clearance_level: ClearanceLevel = "L1_PUBLIC"
+    workshop_scope: WorkshopScope = "ALL"
+
+    @property
+    def clearance_rank(self) -&gt; int:
+        return CLEARANCE_RANK_MAP[self.clearance_level]
+
+
+class ParentChunk(BaseModel):
+    """父文档块：保留完整章节或整张表上下文喂给 LLM，不计算向量。"""
+
+    parent_id: str
+    doc_id: str
+    source_file: str
+    parent_index: int = Field(ge=0)
+    section_path: str = ""
+    block_type: Literal["section_group", "table"] = "section_group"
+    page_span: tuple[int, int]  # 覆盖的起止物理页码 (start_page, end_page)
+    raw_text: str  # 完整原文章节或完整表格文本
+    token_count: int = Field(ge=0)
+    department: str
+    clearance_level: ClearanceLevel
+    clearance_rank: int = Field(ge=1, le=4)
+    workshop_scope: WorkshopScope
+
+
+class ChildChunk(BaseModel):
+    """子文档块：用于算向量进 Qdrant，冗余下沉权限字段支持单次零 Join 预过滤。"""
+
+    chunk_id: str
+    parent_id: str
+    doc_id: str
+    source_file: str
+    chunk_index: int = Field(ge=0)
+    section_path: str = ""
+    block_type: Literal["text", "table", "code"] = "text"
+    page_no: int = Field(ge=1)  # 起始物理页码（前端 PDF 跳转基准）
+    page_end: int | None = None  # 若来自 Day 14 跨页缝合块，保留结束页码供高亮范围使用
+    bbox: list[float] = Field(default_factory=list)
+    raw_text: str  # 干净原文，供前端高亮匹配与人工核对（不含检索头）
+    embedding_text: str  # 前置拼接 [文档 | 章节] 上下文头的文本，专用于算向量防指代不明
+    token_count: int = Field(ge=0)
+    department: str
+    clearance_level: ClearanceLevel
+    clearance_rank: int = Field(ge=1, le=4)
+    workshop_scope: WorkshopScope
+
+
+class ChunkingResult(BaseModel):
+    """切分流水线统一输出：父块存全文表，子块算向量进 Qdrant。"""
+
+    doc_id: str
+    parents: list[ParentChunk]
+    children: list[ChildChunk]</code></pre>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 全流程懂了再看选型：企业真实分工、主流方案对比与显卡实账</h2>
+
+        <h3>3.1 企业真实工程分工（不替成熟库造轮子，也不拿通用库凑合边界）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>切分环节</th>
+              <th>归谁干？</th>
+              <th>真实生产做法</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Token 精确计数</td>
+              <td><span class="tier-pill pill-blue">成熟分词库做</span></td>
+              <td>直接调 <code>tiktoken</code>（或所选模型官方 Tokenizer）；客户内网无外网时自动降级正则估算</td>
+            </tr>
+            <tr>
+              <td>纯文本 PoC 快速切分</td>
+              <td><span class="tier-pill pill-blue">轻量库 / 平台做</span></td>
+              <td>仅做 1 天纯文本原型时，可用 <code>langchain-text-splitters</code> 或 RAGFlow / Dify 内置切分</td>
+            </tr>
+            <tr>
+              <td>保住 MinerU 页码坐标与表头复刻</td>
+              <td><span class="tier-pill pill-red">工程师手写胶水</span></td>
+              <td>通用切分器吃纯 <code>.md</code> 会丢失 <code>page_no</code>/<code>page_end</code>/<code>bbox</code> 且劈碎长表；必须手写结构切分消费 <code>CleanBlock</code></td>
+            </tr>
+            <tr>
+              <td>检索头注入与二维 RBAC 下沉</td>
+              <td><span class="tier-pill pill-red">工程师手写契约</span></td>
+              <td>按企业权限体系定义 Pydantic 契约并给子块拼检索头、生成确定性 <code>uuid5</code></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>3.2 主流 4 大切分方案横向对比（面试选型与协议合规高频题）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>方案</th>
+              <th>核心优势</th>
+              <th>真实短板</th>
+              <th>开源协议 / 商业风险</th>
+              <th>典型适用场景</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>自研结构感知 + 父子切分器</strong><br><small>(本课主线，约 200 行)</small></td>
+              <td>零黑盒；100% 保留 Day 14 <code>page_no</code>/<code>page_end</code>/<code>bbox</code>、Markdown/HTML 表头复刻与 RBAC 契约</td>
+              <td>需自行编写 ~6 条边界单测护栏</td>
+              <td><strong>完全自研（零协议传染风险）</strong></td>
+              <td>严肃生产级 RAG（需原文高亮溯源、复杂表格、严格密级/车间隔离）</td>
+            </tr>
+            <tr>
+              <td><strong><code>langchain-text-splitters</code></strong><br><small>(当前 <code>v1.2.0</code>)</small></td>
+              <td>几行调用 <code>RecursiveCharacterTextSplitter</code> 即可切纯文本（只装独立小包，不引整套重框架）</td>
+              <td>吃纯 <code>.md</code> 丢页码坐标；切超长 Markdown/HTML 表格不会自动复刻表头</td>
+              <td><strong>MIT 协议</strong>（闭源商业极友好）</td>
+              <td>1 天 PoC 原型、无 PDF 坐标溯源要求的纯 Markdown 文档库</td>
+            </tr>
+            <tr>
+              <td><strong>知识库平台内置切分</strong><br><small>(RAGFlow / Dify)</small></td>
+              <td>UI 可视化配置父子分段（Dify 支持 Child/Parent；RAGFlow 内置 DeepDoc 版面切分）</td>
+              <td>黑盒封装难以深度定制表结构与企业自定义 RBAC 联动</td>
+              <td><strong>RAGFlow：Apache-2.0</strong>（可商用多租户）；<strong>Dify：Dify Open Source License</strong>（禁止未经授权对外多租户 SaaS 或去 Logo）</td>
+              <td>低代码快速交付、内部知识库 PoC</td>
+            </tr>
+            <tr>
+              <td><strong>向量语义 / LLM 智能切分</strong></td>
+              <td>按相邻句向量相似度骤降点或 LLM 分段，适合完全无标题的口述逐字稿</td>
+              <td>灌库延迟与 API/GPU 成本暴涨 <strong>5～20 倍</strong>；遇到工业表格和代码块易误切</td>
+              <td>视所调模型/库协议而定</td>
+              <td>无标题排版的长篇访谈录、纯叙述性纪要（工业 SOP 不划算）</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>3.3 下游 Embedding 窗口约束与显卡 / 内存实账</h3>
+        <p style="margin-top:0;color:var(--muted);">切分代码本身在 CPU 内存跑（万页几秒切完、零显存），但切块长度受下游 Embedding 模型窗口与显存账本硬约束：</p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>下游载体 / Embedding 模型</th>
+              <th>最大输入窗口</th>
+              <th>硬件显存 / 算力实账</th>
+              <th>对今日切分参数与架构的硬约束</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>存量老模型</strong><br><small>(<code>bge-large-zh-v1.5</code>)</small></td>
+              <td><strong>512 tokens</strong></td>
+              <td>权重约 1.3 GB；CPU 或 4G 入门卡可跑</td>
+              <td><strong>致命暗坑</strong>：切块一旦 <code>&gt; 512 tokens</code>，模型<strong>静默截断尾部不报错</strong>，直接丢失参数表后半截！</td>
+            </tr>
+            <tr>
+              <td><strong>私有化主力</strong><br><small>(<code>BAAI/bge-m3</code>)</small></td>
+              <td><strong>8,192 tokens</strong></td>
+              <td>~569M 参数（FP16 权重 <code>~2.27 GB</code>）；生产并发稳占 <strong>4～8 GB 显存</strong>（单张 RTX 4090 / T4 极轻松）</td>
+              <td>虽支持 8K，但检索子块仍应锁在 <strong>250～350 tokens</strong>，防止长文均值池化稀释关键词相似度</td>
+            </tr>
+            <tr>
+              <td><strong>长窗新锐</strong><br><small>(<code>Qwen3-Embedding</code> <code>0.6B / 4B / 8B</code>)</small></td>
+              <td><strong>32,768 tokens</strong></td>
+              <td><code>0.6B</code> 占 <strong>2～4 GB</strong>；<code>4B</code> 占 <strong>8～12 GB</strong>；<code>8B</code> 权重 <strong>15～16 GB</strong>，32K 满载峰值达 <strong>28～30 GB</strong></td>
+              <td><strong>支持 32K ≠ 应该切 4000 token 大块</strong>：长序列既搜不准又推高激活显存，8K/32K 仅作超长表防溢出的安全垫</td>
+            </tr>
+            <tr>
+              <td><strong>父子架构存储省钱账</strong></td>
+              <td>—</td>
+              <td><strong>仅 <code>ChildChunk</code> 上 GPU 算向量进 Qdrant HNSW 索引</strong>；<code>ParentChunk</code> 零向量计算，只存文本</td>
+              <td>10 万条子块（1024 维 FP32）仅占 Qdrant ~400 MB 内存；命中后再按 <code>parent_id</code> 回表去重喂给 LLM，兼具高精度与完整上下文</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 面试场景自测（点击判对错）</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 既然 <code>BAAI/bge-m3</code> 支持 8192 tokens、<code>Qwen3-Embedding</code> 支持 32K tokens，为什么企业生产知识库不直接每章切一个 4000 tokens 的大块算向量，还要拆成 300 tokens Child + 1200 tokens Parent？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 因为 Qdrant 向量数据库单条记录最多只允许存储 500 个汉字，超过 500 字就写不进去</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 大块混杂多个子主题会让单一向量语义平均稀释导致“搜不准”，同时推高大模型推理激活显存；用 300 tokens Child 算向量检索 + 1200 tokens Parent 零向量开销回表给 LLM，才能兼顾高精度检索与完整上下文生成</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 因为 Embedding 模型在超过 512 tokens 时都会自动切换到 BM25 算法，无法输出稠密向量</button>
+          </div>
+          <div class="quiz-explain">
+            <strong>解析：</strong> 8K/32K 长窗是防止超长表偶发截断的安全垫，而不是用来切 4000 token 大块的理由；父子架构让向量计算与存储开销只落在短而纯的 Child 上。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 为什么 <code>ChildChunk.chunk_id</code> 既不建议用自增序号，也不建议用随机 <code>uuid4()</code>，而要用基于业务键的确定性 <code>uuid5</code>？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="true">A. Qdrant 强制要求 Point ID 是合法 UUID 或无符号整数；而随机 <code>uuid4()</code> 在文档修改重跑灌库时会生成新 ID 导致库内出现双份重复脏切片，基于 <code>doc_id + chunk_index + page_no</code> 的确定性 <code>uuid5</code> 既合法又能幂等 <code>upsert</code> 覆盖更新</button>
+            <button class="quiz-opt" type="button" data-correct="false">B. 因为 <code>uuid5</code> 自带对称加密功能，能把切片的密级信息直接加密藏在主键里防止抓包</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 因为 Python 的 <code>uuid4()</code> 在 Windows 环境下每次重启进程都会返回同一个值</button>
+          </div>
+          <div class="quiz-explain">
+            <strong>解析：</strong> 幂等灌库（Idempotent Ingestion）是生产 RAG 管道极其高频的面试考点，确定性 UUID5 是保障多次更新不产生脏切片的标准工程写法。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="../day14/02_mineru_output_consumer_and_eval.html">← 上一课：Day 14 语料收口与下游衔接</a>
+        <a class="footer-btn" href="./02_handwritten_parent_child_chunker.html">下一篇：02 从零手写切分器 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const SAMPLE_TITLE = "## 2.1 复投阶段主加热器功率控制规范";
+      const SAMPLE_PARAS = [
+        "复投阶段主加热器功率上限为 98.5 kW，连续满功率升温不得超过 45 min。若检测到主室升温速率低于 0.8 ℃/min，须先核对热电偶读数再决定是否微调输出。",
+        "当副室真空度高于 20Pa 时，必须立即暂停拉速提拉并执行氩气分段吹扫流程，严禁带压强行开启隔离阀。"
+      ];
+      const SAMPLE_TABLE =
+        "| 报警码 | 厂商 | 处置措施 |\n" +
+        "| :--- | :--- | :--- |\n" +
+        "| ALM-304 | 晶盛JSG | 检查副室波纹管密封并暂停拉速 |\n" +
+        "| SC-108 | 松瓷 | 核对热电偶接线与功率输出上限 |";
+      const FULL_DOC = SAMPLE_TITLE + "\n" + SAMPLE_PARAS.join("\n") + "\n\n" + SAMPLE_TABLE;
+
+      let mode = "hard";
+      const sizeInput = document.getElementById("viz-size-range");
+      const ovInput = document.getElementById("viz-ov-range");
+      const sizeVal = document.getElementById("viz-size-val");
+      const ovVal = document.getElementById("viz-ov-val");
+      const statsEl = document.getElementById("viz-stats");
+      const outEl = document.getElementById("viz-output");
+      const modeBtns = Array.from(document.querySelectorAll("[data-viz-mode]"));
+
+      function esc(s) {
+        return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+
+      function splitSentences(text) {
+        const parts = text.split(/(?<=[。；！？\n])/).map((s) => s.trim()).filter(Boolean);
+        return parts.length ? parts : [text];
+      }
+
+      function recursiveWithOverlap(text, maxLen, ovLen) {
+        const atoms = splitSentences(text);
+        const chunks = [];
+        let win = [];
+        let pendingOv = "";
+        for (const atom of atoms) {
+          const cand = win.concat([atom]).join(" ");
+          if (win.length > 0 && cand.length > maxLen) {
+            chunks.push({ text: win.join(" "), ovPrefix: pendingOv });
+            while (
+              win.length > 0 &&
+              (win.join(" ").length > ovLen || win.concat([atom]).join(" ").length > maxLen)
+            ) {
+              win.shift();
+            }
+            pendingOv = win.join(" ");
+          }
+          win.push(atom);
+        }
+        if (win.length > 0) chunks.push({ text: win.join(" "), ovPrefix: pendingOv });
+        return chunks;
+      }
+
+      function render() {
+        const maxLen = parseInt(sizeInput.value, 10);
+        const ovLen = Math.min(parseInt(ovInput.value, 10), Math.floor(maxLen * 0.4));
+        sizeVal.textContent = String(maxLen);
+        ovVal.textContent = String(ovLen);
+
+        let cardsHtml = "";
+        if (mode === "hard") {
+          const step = Math.max(20, maxLen - ovLen);
+          const slices = [];
+          for (let i = 0; i < FULL_DOC.length; i += step) {
+            const seg = FULL_DOC.slice(i, i + maxLen);
+            const ov = i > 0 && ovLen > 0 ? seg.slice(0, Math.min(ovLen, seg.length)) : "";
+            slices.push({ seg, ov });
+            if (i + maxLen >= FULL_DOC.length) break;
+          }
+          statsEl.innerHTML =
+            '<span class="viz-stat">策略：<strong>定长硬切</strong></span>' +
+            '<span class="viz-stat">切片数：<strong>' + slices.length + ' 块</strong></span>' +
+            '<span class="viz-stat">隐患：<strong>句子易被刀口腰斩，表格表头与数据行可能劈开</strong></span>';
+          cardsHtml = slices
+            .map((s, idx) => {
+              const body = s.ov
+                ? '<span class="ov-mark">' + esc(s.ov) + "</span>" + esc(s.seg.slice(s.ov.length))
+                : esc(s.seg);
+              return (
+                '<div class="chunk-card is-warn">' +
+                '<div class="chunk-head"><span>Hard Chunk #' + (idx + 1) + "</span><span>" + s.seg.length + " 字</span></div>" +
+                '<div class="chunk-body">' + body + "</div></div>"
+              );
+            })
+            .join("");
+        } else if (mode === "recursive") {
+          const items = recursiveWithOverlap(FULL_DOC, maxLen, ovLen);
+          statsEl.innerHTML =
+            '<span class="viz-stat">策略：<strong>递归句号切分 + Overlap</strong></span>' +
+            '<span class="viz-stat">切片数：<strong>' + items.length + ' 块</strong></span>' +
+            '<span class="viz-stat">评价：<strong>保住了句子完整，但无章节前缀且可能把表格与上段尾巴混在一块</strong></span>';
+          cardsHtml = items
+            .map((it, idx) => {
+              const body =
+                it.ovPrefix && it.text.startsWith(it.ovPrefix)
+                  ? '<span class="ov-mark">' + esc(it.ovPrefix) + "</span>" + esc(it.text.slice(it.ovPrefix.length))
+                  : esc(it.text);
+              return (
+                '<div class="chunk-card">' +
+                '<div class="chunk-head"><span>Semantic Chunk #' + (idx + 1) + "</span><span>" + it.text.length + " 字</span></div>" +
+                '<div class="chunk-body">' + body + "</div></div>"
+              );
+            })
+            .join("");
+        } else {
+          const bodyText = SAMPLE_PARAS.join("\n");
+          const children = recursiveWithOverlap(bodyText, maxLen, ovLen);
+          const sec = "2.1 复投阶段主加热器功率控制规范";
+          const prefix = "[文档: sop.pdf | 章节: " + sec + "]";
+          statsEl.innerHTML =
+            '<span class="viz-stat">策略：<strong>结构感知父子切分</strong></span>' +
+            '<span class="viz-stat">Parent 数：<strong>2 块 (正文节 + 整表)</strong></span>' +
+            '<span class="viz-stat">Child 向量数：<strong>' + (children.length + 1) + ' 块</strong></span>';
+          const p0Card =
+            '<div class="chunk-card is-parent">' +
+            '<div class="chunk-head"><span>Parent #0 · section_group (喂 LLM，不算向量)</span><span>' + (SAMPLE_TITLE.length + bodyText.length) + " 字</span></div>" +
+            '<div class="chunk-body">' + esc(SAMPLE_TITLE + "\n" + bodyText) + "</div></div>";
+          const childCards = children
+            .map((it, idx) => {
+              const body =
+                it.ovPrefix && it.text.startsWith(it.ovPrefix)
+                  ? '<span class="ov-mark">' + esc(it.ovPrefix) + "</span>" + esc(it.text.slice(it.ovPrefix.length))
+                  : esc(it.text);
+              return (
+                '<div class="chunk-card">' +
+                '<div class="chunk-head"><span>Child #' + (idx + 1) + " -> Parent #0 (算向量)</span><span>" + it.text.length + " 字</span></div>" +
+                '<span class="prefix-mark">' + esc(prefix) + "</span>" +
+                '<div class="chunk-body">' + body + "</div></div>"
+              );
+            })
+            .join("");
+          const p1Card =
+            '<div class="chunk-card is-parent">' +
+            '<div class="chunk-head"><span>Parent #1 · table (整表保护) + Child #' + (children.length + 1) + "</span><span>" + SAMPLE_TABLE.length + " 字</span></div>" +
+            '<span class="prefix-mark">' + esc(prefix) + "</span>" +
+            '<div class="chunk-body">' + esc(SAMPLE_TABLE) + "</div></div>";
+          cardsHtml = p0Card + childCards + p1Card;
+        }
+        outEl.innerHTML = cardsHtml;
+      }
+
+      modeBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          mode = btn.getAttribute("data-viz-mode") || "hard";
+          modeBtns.forEach((b) => b.classList.toggle("btn-primary", b === btn));
+          render();
+        });
+      });
+      sizeInput.addEventListener("input", render);
+      ovInput.addEventListener("input", render);
+      render();
+    })();
+  </script>
+</body>
+</html>

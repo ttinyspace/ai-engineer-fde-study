@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 14 - 01｜准备企业知识库语料：从传统抽字翻车到 MinerU 4.x 安装、WebUI 实测与产物拆解</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill active" href="./01_pdf_etl_tools_and_hardware.html">01 工具实操与硬件实账</a>
+        <a class="nav-pill" href="./02_mineru_output_consumer_and_eval.html">02 语料收口与下游衔接</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 14 · 01（【实战级】工具上手与硬件账本）</span>
+        </div>
+        <h1>准备企业知识库语料：从传统抽字翻车到 MinerU 4.x 安装、WebUI 实测与产物拆解</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 核验回执</div>
+          <p style="margin:0;">本文展示的 MinerU 4.x JSON 结构与字段，已基于本机 <strong>MinerU 4.4.6</strong> 真实 21 页 PDF 导出样本逐字段核对。</p>
+        </div>
+        <p class="hero-lead">
+          今天的目标是给后续 <strong>RAG（检索增强生成：先从知识库搜出相关原文，再喂给大模型照着回答）</strong> 准备干净、带溯源坐标的语料。本篇按真实上手顺序带你走完：<strong>传统方法怎么翻车 → 主流工具与显卡硬件实账 → 从零装 MinerU + 启动 WebUI 拖文件实测 → 看懂 MinerU 4.4.6 的 <code>.md</code> 与 <code>pages -&gt; blocks</code> JSON 真实结构</strong>。
+        </p>
+        <div class="meta-row">
+          <span>🎯 能力定位：<strong>【实战级】</strong>（用好主力引擎 + 看懂全部产物）</span>
+          <span>📄 同名笔记：<a href="./01_pdf_etl_tools_and_hardware.md">01_pdf_etl_tools_and_hardware.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 问题引入：为什么不能直接用传统方法从 PDF 抽文字？</h2>
+        <p style="margin-top:0;">
+          企业里的单晶炉工艺规程、安全手册 80% 都是 PDF。很多人以为写几行 Python 调 <code>pypdf</code> 把文字抽出来就行——但 <strong>PDF 底层根本不是“段落和表格树”，而是一张按 X/Y 坐标画满文字碎片的画布</strong>。
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · 6 行传统 pypdf 对照脚本（亲眼看它怎么翻车）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">from pathlib import Path
+from pypdf import PdfReader
+
+reader = PdfReader("samples/your_complex_doc.pdf")
+pypdf_text = "\n".join((p.extract_text() or "") for p in reader.pages)
+Path("out_pypdf.txt").write_text(pypdf_text, encoding="utf-8")
+print(f"pypdf 提取总字符: {len(pypdf_text)}, 页数: {len(reader.pages)}")</code></pre>
+        </div>
+
+        <p style="margin-bottom:10px;">拿同一份复杂企业 PDF 跑完 <code>out_pypdf.txt</code>，你会立刻撞上三堵墙：<strong>① 双栏左右串行</strong>（左栏半句拼右栏半句）；<strong>② 表格塌陷成空格串</strong>（合并单元格和跨页关系全丢）；<strong>③ 扫描件静默吐空字</strong>。</p>
+        <p style="margin-top:0;color:var(--muted);">因此一线工程团队必须引入<strong>视觉版面解析引擎（MinerU / Docling）</strong>，并且明确划清“工具原生包办 vs 工程师写什么”的分工边界（<strong>严禁替工具造假轮子</strong>）：</p>
+
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>处理环节</th>
+              <th>归谁干？</th>
+              <th>真实生产做法</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>版面分析与阅读顺序重排（双栏防串行）</td>
+              <td><span class="tier-pill pill-blue">工具原生做</span></td>
+              <td>直接交给 <code>MinerU</code> 或 <code>Docling</code> 视觉版面模型处理</td>
+            </tr>
+            <tr>
+              <td>常规页眉 / 页脚 / 页码剔除</td>
+              <td><span class="tier-pill pill-blue">工具原生做</span></td>
+              <td><code>MinerU</code> 在主 Markdown 中自动剔除；<code>Docling</code> 默认过滤 <code>FURNITURE</code> 层</td>
+            </tr>
+            <tr>
+              <td>跨页表/跨页段标记与表格还原</td>
+              <td><span class="tier-pill pill-blue">工具原生识别 + 入口缝合</span></td>
+              <td><code>MinerU</code> 原生识别跨页表，在 4.4.6 JSON 中保留分页位置并用 <code>"continues_prev": true</code> 标出续页块，供消费端按标缝合</td>
+            </tr>
+            <tr>
+              <td>内嵌图片裁剪落盘</td>
+              <td><span class="tier-pill pill-blue">工具原生做</span></td>
+              <td><code>MinerU</code> 自动裁剪图片并在 JSON 中保留页面位置与图注关联</td>
+            </tr>
+            <tr>
+              <td>选型分流、异步队列防阻塞</td>
+              <td><span class="tier-pill pill-red">工程师写</span></td>
+              <td>按文件特征/协议选型；用后台队列/独立微服务隔离重计算，防卡死接口</td>
+            </tr>
+            <tr>
+              <td>消费 JSON 供下游切块与溯源</td>
+              <td><span class="tier-pill pill-red">工程师写</span></td>
+              <td>读取 MinerU JSON，过滤版面杂项、补齐跨页章节路径并做空页安检（第 02 篇详讲）</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 主流 4 方案对比（含协议合规）与显卡硬件实账</h2>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>方案</th>
+              <th>核心优势</th>
+              <th>真实短板</th>
+              <th>开源协议 / 商业合规</th>
+              <th>典型适用场景</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>MinerU（2.x 存量 / 4.x 新版）</strong><br><small>(OpenDataLab)</small></td>
+              <td>中文双栏、跨页表、公式识别第一梯队；4.x 升级为清晰的 <code>pages -&gt; blocks</code> 协议</td>
+              <td>依赖重；纯 CPU 跑极慢；模型需配国内源</td>
+              <td><strong>AGPL-3.0</strong>（内部自用安全；闭源商业 SaaS 分发需法务评估、独立内部服务隔离或购买商业授权）</td>
+              <td>中文高难手册/研报/论文，且有 NVIDIA GPU 的内网交付</td>
+            </tr>
+            <tr>
+              <td><strong>Docling</strong><br><small>(IBM)</small></td>
+              <td>PDF / DOCX / PPTX / XLSX 全格式通吃；Python API 干净；CPU 友好</td>
+              <td>极复杂中文双栏与多行嵌套公式略逊于 MinerU</td>
+              <td><strong>MIT 协议</strong>（商业闭源极度友好，零传染风险）</td>
+              <td>多格式办公文档混排、无显卡预算、对外售卖的闭源商业软件</td>
+            </tr>
+            <tr>
+              <td><strong>商用解析 API</strong><br><small>(阿里云/腾讯/TextIn)</small></td>
+              <td>免运维显卡；歪斜扫描件、红章遮挡、手写体明显强于开源库</td>
+              <td>按页持续计费；默认需上传公网云端</td>
+              <td>商用按量付费（或高价私有化一体机）</td>
+              <td>允许数据出内网、1 天快速 PoC、大量盖章老扫描件</td>
+            </tr>
+            <tr>
+              <td><strong>传统纯文本库</strong><br><small>(<code>pypdf</code> / <code>pdfplumber</code>)</small></td>
+              <td>零模型依赖、毫秒级出字</td>
+              <td>双栏串行、合并表塌陷、扫描件吐空串</td>
+              <td>MIT / BSD</td>
+              <td>仅限极简纯电子单栏文本，或作 5 分钟对照基线</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout info">
+          <div class="callout-title">💡 Docling 和 MinerU 怎么选？</div>
+          <p style="margin:0;">
+            两者定位高度重叠，都是主流开源 PDF 结构化解析引擎。学习阶段<strong>以 MinerU 为主力彻底用透即可</strong>，Docling 记住“<strong>MIT 协议商业无忧 + Office 全格式通吃 + CPU 更轻快</strong>”这三点差异，面试选型完全够用。
+          </p>
+        </div>
+
+        <h3>2.1 硬件算力、显卡型号与真实效果实账（FDE 私有化核心）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>硬件配置</th>
+              <th>推荐运行方式</th>
+              <th>显存拆解与资源占用</th>
+              <th>真实吞吐体感</th>
+              <th>适用业务规模</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>纯 CPU（16核+ 无独显）</strong></td>
+              <td><code>pipeline</code> / 轻量 <code>onnx</code> 小模型（或改选 <code>Docling</code>）</td>
+              <td>无显存；内存 8～16 GB</td>
+              <td>约 <strong>数秒～十余秒 / 页</strong></td>
+              <td>开发机调试、每天几十页低频任务</td>
+            </tr>
+            <tr>
+              <td><strong>入门卡</strong><br><small>(RTX 3060 12G / 4060 Ti 16G / T4 16G)</small></td>
+              <td><code>pipeline</code> 或轻量 VLM 档位</td>
+              <td>约占 <strong>6～12 GB</strong> 显存</td>
+              <td>约 <strong>0.3～0.8 页 / 秒</strong></td>
+              <td>客户现场轻量 PoC、百页级日常增量</td>
+            </tr>
+            <tr>
+              <td><strong>主力甜点卡</strong><br><small>(RTX 4090 24G / 5090 32G)</small></td>
+              <td><strong>VLM + vLLM 高速后端</strong></td>
+              <td>权重 <code>~2.2 GiB</code> + 激活/CUDA Graph <code>~1 GiB</code> + vLLM KV Cache <code>~10–12 GiB</code> ≈ <strong>13–15 GiB</strong>（按页流式推理，1000 页静态显存也不涨）</td>
+              <td>常规文档 <strong>1.0～1.8 页 / 秒</strong>；极密公式/大表 <strong>0.5～0.9 页 / 秒</strong></td>
+              <td>绝大多数企业内网知识库主力选型（单卡日处理数万页）</td>
+            </tr>
+            <tr>
+              <td><strong>数据中心卡</strong><br><small>(L40S 48G / A100 80G / H20 96G)</small></td>
+              <td>多并发服务或混部</td>
+              <td>单卡可多实例并行，或与 Embedding / Reranker / 小 LLM 混部</td>
+              <td>接近或突破 <strong>2 页 / 秒</strong>（受 CPU 解码喂料上限影响）</td>
+              <td>集团级海量档案灌库、多租户并发解析服务</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 从零安装并实操：独立环境 → 安装 → 启动自带 WebUI 拖文件实测</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          MinerU 依赖 PyTorch 与大量视觉模型库，<strong>务必装在独立虚拟环境里</strong>，不要直接塞进主业务服务 <code>stage2_code/.venv</code> 防版本打架。
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>PowerShell · 方式 A（conda 独立环境）与方式 B（uv 独立环境）二选一安装</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash"># 【方式 A】用 conda 建独立环境（带 GPU 服务器常用）
+conda create -n mineru python=3.12 -y
+conda activate mineru
+# 轻量环境装 mineru；24G+ N卡需完整 VLM/vLLM 加速装 "mineru[all]"
+pip install -U "mineru" -i https://mirrors.aliyun.com/pypi/simple
+
+# 【方式 B】用 uv 建独立环境（极速推荐）
+mkdir d:\study\ai\mineru_env
+cd d:\study\ai\mineru_env
+uv venv --python 3.12
+.\.venv\Scripts\activate
+uv pip install -U "mineru" -i https://mirrors.aliyun.com/pypi/simple</code></pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>PowerShell · 配置魔搭国内源、启动 MinerU 4.x WebUI 与批量 CLI</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash"># 1. 切换国内魔搭模型源，否则首次下载权重易超时
+$env:MINERU_MODEL_SOURCE="modelscope"
+
+# 2. 启动 MinerU 4.x 自带 WebUI，打开 http://127.0.0.1:8080 拖入复杂 PDF 实测
+mineru-kit webui --server-name 127.0.0.1 --server-port 8080
+
+# 3. 无状态 CLI 解析单文件 / 启动独立 API 服务
+mineru-kit parse .\samples\sop_manual.pdf --tier standard -o .\out_sop.md
+# mineru-kit api-server --host 127.0.0.1 --port 8000 --tier standard</code></pre>
+        </div>
+
+        <div class="callout info">
+          <div class="callout-title">📌 企业存量 MinerU 2.x 命令对照（看老文档/接存量环境不迷路）</div>
+          <p style="margin:0;">
+            部分存量项目仍稳定跑着 <strong>MinerU 2.x</strong>：其 WebUI 启动命令为 <code>mineru-gradio --server-name 127.0.0.1 --server-port 7860</code>，CLI 命令为 <code>mineru -p input.pdf -o out_dir -b pipeline</code>。无论哪个版本，<strong>接入 FastAPI 时都必须通过异步队列/独立微服务隔离</strong>，绝不能在异步路由里同步干等。
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 实测观察与对比：看懂 MinerU 4.4.6 的真实 JSON 与 <code>.md</code></h2>
+        <p style="margin-top:0;">
+          在 WebUI 解析完成下载产物后，除了供人类直接预览的 <code>.md</code>，更核心的是<strong>MinerU 4.4.6 按物理页分组、内部字段平铺的 JSON</strong>（<code>pages[] -&gt; blocks[]</code>，以下节选自真实 21 页 PDF 导出产物）：
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>json · MinerU 4.4.6 真实输出结构（实测 21 页样本节选）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash">{
+  "pages": [
+    {
+      "page_idx": 1,
+      "blocks": [
+        { "type": "paragraph_title", "bbox": [0.15, 0.158, 0.202, 0.18], "level": 2, "content": "目录" },
+        { "type": "index", "bbox": [0.144, 0.185, 0.852, 0.914], "content": "- 1 普通短信发送....4\n- 1.1 接口地址....4" },
+        { "type": "page_number", "bbox": [0.839, 0.917, 0.851, 0.929], "content": "2" }
+      ]
+    },
+    {
+      "page_idx": 9,
+      "blocks": [
+        {
+          "type": "text",
+          "bbox": [0.182, 0.094, 0.852, 0.152],
+          "continues_prev": true,
+          "content": "误的条数为 1 条；1234567890100 为返回的 msgid..."
+        },
+        {
+          "type": "paragraph_title",
+          "bbox": [0.217, 0.332, 0.432, 0.353],
+          "level": 2,
+          "content": "2.3.2JSON 格式说明"
+        },
+        {
+          "type": "code",
+          "bbox": [0.182, 0.376, 0.438, 0.507],
+          "sub_type": "code",
+          "content": "```json\n{\n    \"ts\": \"20180225160412\",\n    \"result\": 0\n}\n```",
+          "captions": [],
+          "footnotes": []
+        },
+        {
+          "type": "table",
+          "bbox": [0.14, 0.757, 0.858, 0.824],
+          "content": "| 代码 | 说明 |\n| --- | --- |\n| 114 | 可用参数组个数错误（小于最小设定值或者大于1000） |",
+          "captions": [
+            { "bbox": [0.218, 0.73, 0.551, 0.75], "content": "响应的值在 1.2.3 的基础上增加:" }
+          ],
+          "footnotes": [],
+          "image_source": "images/page_9_table_9.webp"
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "file_suffix": "pdf",
+    "producer": { "name": "mineru", "version": "4.4.6" },
+    "document": { "page_count": 21, "page_count_kind": "physical" }
+  },
+  "extensions": {
+    "mineru": { "tier": "standard", "parse_mode": "txt" },
+    "docvortex_layout": { "version": 1, "pages": [{ "page_idx": 0, "width_pt": 595, "height_pt": 842 }] }
+  },
+  "is_full_document": true
+}</code></pre>
+        </div>
+
+        <div class="callout info">
+          <div class="callout-title">🔎 本篇结束前看清两个事实（顺理成章进第 02 篇）</div>
+          <ol style="margin:6px 0 0;padding-left:20px;">
+            <li><strong>MinerU 4.4.6 产物已经很规整</strong>：按 <code>pages[] -&gt; blocks[]</code> 分页组织，<code>table</code> 直接平铺 <code>content</code>、<code>captions</code>、<code>footnotes</code>、<code>image_source</code>（不再嵌套子 blocks），并用 <code>continues_prev: true</code> 标记跨页续块；</li>
+            <li><strong>但纯 <code>.md</code> 丢掉了页码和坐标，而这份 JSON 喂给明天切分器前还有 3 处收口要做</strong>（过滤 <code>page_number/index</code> 杂项、跨页补齐逻辑章节路径、缝合 <code>continues_prev</code> 跨页断块并做空页安检）——下一篇结合这份真实样本彻底写透并跑通单测。</li>
+          </ol>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="../../index.html">← 返回学习中心</a>
+        <a class="footer-btn" href="./02_mineru_output_consumer_and_eval.html">下一篇：02 语料收口与下游衔接 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+</body>
+</html>

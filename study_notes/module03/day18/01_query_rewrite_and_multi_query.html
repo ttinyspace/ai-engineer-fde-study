@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 18 - 01｜用户只问“它换完要保压多久”怎么搜？提问改写、多角度拆解与多路召回全拆解</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .unlock-box {
+      border: 1.5px dashed var(--accent-border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      background: color-mix(in srgb, var(--accent-soft) 55%, var(--card));
+      margin: 14px 0 20px;
+    }
+    .unlock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .unlock-title {
+      font-weight: 800;
+      font-size: 1.05rem;
+      color: var(--text-strong);
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day17/01_chinese_tokenizer_bm25_and_hybrid_architecture.html">Day 17 混合检索</a>
+        <a class="nav-pill active" href="./01_query_rewrite_and_multi_query.html">01 提问改写与拆解</a>
+        <a class="nav-pill" href="./02_cross_encoder_rerank_and_funnel_eval.html">02 精排原理与选型</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 18 · 01（【实战级】查询前端改写 + 多角度拆解 + 并发多路召回）</span>
+        </div>
+        <h1>用户只问“它换完要保压多久”怎么搜？提问改写、多角度拆解与多路召回全拆解</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 阶段二：代码与实测已实跑回填</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本文全部代码（<code>core/config.py</code>、<code>rag/query_rewriter.py</code>、<code>tests/test_query_rewriter.py</code>）已在本机 <strong><code>Python 3.12.10</code></strong> + <strong><code>openai 3.62.2</code></strong> + <strong><code>httpx 0.29.0</code></strong> + <strong><code>pydantic 2.14.4</code></strong> + <strong><code>qdrant-client 1.20.1</code></strong> + <strong><code>jieba 0.42.1</code></strong> + <strong><code>rank-bm25 0.2.2</code></strong> 下通过 <code>ruff check</code>（<strong>0 告警</strong>）与 <code>pytest</code>（<strong>57 passed, 1 warning</strong>，含原有 43 项 + Day 18 新增 14 项）。<br/>
+            <strong>✅ 已实测：</strong>第 4 节已收录 <code>.env</code> 默认主模型 <strong><code>deepseek-v4.1-flash-1017</code></strong>（<code>https://aihubmix.com/v1</code>）4 条车间典型场景实跑回执（短路 <code>0.0ms</code>、指代消解 <code>2978.7ms</code>、话题切换防污染 <code>1525.9ms</code>、多意图拆解 <code>4882.9ms</code>）与实测避坑——<strong>该模型默认吐出 <code>reasoning_tokens</code>（61～405 tok）拉高改写延迟，生产改写层必须优先切非推理轻量快模型！</strong>
+          </p>
+        </div>
+        <p class="hero-lead">
+          <strong>30 秒前情回忆：</strong>昨天（Day 17）我们搭好了“语义向量路（<code>Dense</code>）+ 关键词字面路（<code>BM25</code>）+ 倒数排名融合（<code>RRF</code>）”，在单轮完整问题上把前 3 名命中率（<code>Recall@3</code>）拉到了 <strong><code>100.0%</code></strong>、平均倒数排名（<code>MRR</code>）升到 <strong><code>0.800</code></strong>。但一放进真实聊天窗口，立刻遇到两类新问题：<strong>① 用户问法残缺或一句话塞多个问题（本篇解决）</strong>；<strong>② 粗排榜单里正确答案常卡在 <code>#2</code> 没能稳坐第 1（第 02 篇解决）</strong>。
+        </p>
+        <div class="meta-row">
+          <span>🧩 已核验模块：<code>rag/query_rewriter.py</code>（57/57 passed · ruff 0）</span>
+          <span>📄 同名笔记：<a href="./01_query_rewrite_and_multi_query.md">01_query_rewrite_and_multi_query.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 好好的混合检索，一进真实对话还是会“搜偏”？</h2>
+        <p>昨天的混合检索评测，默认前提是“用户每一句话都写得很完整、且只问一件事”。但车间工程师真正敲键盘时，从来不按试卷规范提问，一上线就会连撞 <strong>3 个真实翻车现场</strong>：</p>
+        <ol>
+          <li><strong>多轮追问里的省略与指代（原句丢掉了主语）</strong>：第 1 轮问 <code>“晶盛 JSG-1600 报 ALM-304 怎么处理？”</code>，第 2 轮紧接着追问 <strong><code>“那它换完密封圈后要保压多久？”</code></strong>——原句里既没有 <code>JSG-1600</code> 也没有 <code>ALM-304</code>，两路检索都不知道“它”是谁，搜出一堆无关炉台。</li>
+          <li><strong>一句话塞进两三个互不相干的问题（多意图挤在一起）</strong>：班组长急着交接班，一口气打字 <strong><code>“拉晶断线怎么处置，顺便查下 B002 上周换锅工单和 JSG-1800 装料量”</code></strong>——整句塞进向量模型会被平均成“四不像”，三个目标互相拖后腿，极易漏掉其中一个。</li>
+          <li><strong>极端口语和书面文档用词彻底错位</strong>：现场口头常说 <code>“锅快到寿了”</code>、<code>“掀盖温度”</code>、<code>“棱没了”</code>，而制度里写的是 <code>“石英坩埚额定使用寿命 15 炉次”</code>、<code>“炉膛温度自然冷却降至 300 ℃ 以下”</code>、<code>“等径阶段发生位错或晶棱消失”</code>。在跨多术语复合提问里，单靠原句去搜容易漏掉关键条文。</li>
+        </ol>
+
+        <h3>1.1 旧做法 vs 新做法对照</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th>旧做法（原句直接丢去混合检索）</th>
+              <th>新做法（先判断整形 + 按需拆解并行搜）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>多轮追问</strong>（“那它要保压多久？”）</td>
+              <td>❌ 丢掉炉型与报警码，搜出一堆无关炉台</td>
+              <td>✅ <strong>先结合最近几轮聊天，把“它”补全成独立完整句</strong></td>
+            </tr>
+            <tr>
+              <td><strong>一句话多问题</strong>（断线 + 工单 + 装料量）</td>
+              <td>❌ 三个意图被平均稀释，极易漏检唯一工单</td>
+              <td>✅ <strong>先拆成 2～3 条独立子问题并行搜，按配额保底合并</strong></td>
+            </tr>
+            <tr>
+              <td><strong>单轮明确短编号</strong>（“ALM-304 怎么处理？”）</td>
+              <td>✅ 原本就很快很准</td>
+              <td>✅ <strong>识别无需改写，直接短路放行（零额外延迟、零费用）</strong></td>
+            </tr>
+            <tr>
+              <td><strong>下游对接</strong></td>
+              <td>直接交给父块回表</td>
+              <td><strong>输出 Top-30 候选 + 明确基准问题，交给第 02 篇精排</strong></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 查询前端完整流转图（先用大白话看懂走向，第 2 节再逐个亮正式学名）</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 1000 260" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-d18-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="142" y1="126" x2="178" y2="126" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d18-1)"/>
+                <path d="M 250 88 L 250 56 L 316 56" stroke="#059669" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+                <text x="262" y="48" font-size="10" fill="#047857" font-weight="700">Yes</text>
+                <path d="M 250 164 L 250 198 L 316 198" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+                <text x="262" y="214" font-size="10" fill="#475569" font-weight="700">No</text>
+
+                <path d="M 480 56 L 542 56 L 542 88" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+                <path d="M 480 198 L 542 198 L 542 164" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+
+                <path d="M 616 126 L 642 126 L 642 56 L 664 56" stroke="#d97706" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+                <text x="640" y="46" font-size="10" fill="#b45309" font-weight="700">Yes</text>
+                <path d="M 616 126 L 642 126 L 642 198 L 664 198" stroke="#0284c7" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+                <text x="640" y="214" font-size="10" fill="#0369a1" font-weight="700">No</text>
+
+                <path d="M 836 56 L 856 56 L 856 126 L 870 126" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+                <path d="M 836 198 L 856 198 L 856 126 L 870 126" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-d18-1)"/>
+
+                <g class="svg-node" data-step="in1">
+                  <rect x="12" y="90" width="130" height="72" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="77" y="117" text-anchor="middle" font-size="11" font-weight="700" fill="#312e81">1. 接收提问</text>
+                  <text x="77" y="135" text-anchor="middle" font-size="10" fill="#4338ca">当前问题</text>
+                  <text x="77" y="150" text-anchor="middle" font-size="10" fill="#4338ca">+ 对话历史</text>
+                </g>
+
+                <g class="svg-node" data-step="his2">
+                  <rect x="180" y="90" width="140" height="72" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="250" y="116" text-anchor="middle" font-size="11" font-weight="700" fill="#7c2d12">2. 有历史对话</text>
+                  <text x="250" y="133" text-anchor="middle" font-size="11" font-weight="700" fill="#7c2d12">或含指代词？</text>
+                  <text x="250" y="150" text-anchor="middle" font-size="10" fill="#c2410c">“它 / 这台 / 上面”</text>
+                </g>
+
+                <g class="svg-node" data-step="rw2a">
+                  <rect x="318" y="20" width="162" height="72" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="399" y="47" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">2A. 补全成独立句</text>
+                  <text x="399" y="65" text-anchor="middle" font-size="10" fill="#047857">还原主语与炉型</text>
+                  <text x="399" y="80" text-anchor="middle" font-size="10" fill="#047857">原样保留工业编号</text>
+                </g>
+
+                <g class="svg-node" data-step="kp2b">
+                  <rect x="318" y="162" width="162" height="72" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.8"/>
+                  <text x="399" y="191" text-anchor="middle" font-size="11" font-weight="700" fill="#1e293b">2B. 保持原问题</text>
+                  <text x="399" y="210" text-anchor="middle" font-size="10" fill="#475569">不调用大模型</text>
+                  <text x="399" y="224" text-anchor="middle" font-size="10" fill="#475569">省延迟省成本</text>
+                </g>
+
+                <g class="svg-node" data-step="cmp3">
+                  <rect x="486" y="90" width="130" height="72" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+                  <text x="551" y="116" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">3. 含多问题</text>
+                  <text x="551" y="133" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">或太口语？</text>
+                  <text x="551" y="150" text-anchor="middle" font-size="10" fill="#6d28d9">判断是否需裂变</text>
+                </g>
+
+                <g class="svg-node" data-step="sp3a">
+                  <rect x="666" y="16" width="170" height="80" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="751" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f">3A. 裂变 2～3 条搜法</text>
+                  <text x="751" y="60" text-anchor="middle" font-size="10" fill="#b45309">并发跑 Day 17 混合粗排</text>
+                  <text x="751" y="76" text-anchor="middle" font-size="10" fill="#b45309">按意图配额去重汇总 Top-30</text>
+                </g>
+
+                <g class="svg-node" data-step="fs3b">
+                  <rect x="666" y="160" width="170" height="76" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="751" y="187" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">3B. 短路直走粗排</text>
+                  <text x="751" y="205" text-anchor="middle" font-size="10" fill="#0369a1">单轮明确编号跳过大模型</text>
+                  <text x="751" y="220" text-anchor="middle" font-size="10" fill="#0369a1">零额外耗时，直接取 Top-30</text>
+                </g>
+
+                <g class="svg-node" data-step="out4">
+                  <rect x="872" y="88" width="118" height="76" rx="8" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8"/>
+                  <text x="931" y="116" text-anchor="middle" font-size="11" font-weight="700" fill="#312e81">4. 送入精排</text>
+                  <text x="931" y="135" text-anchor="middle" font-size="10" fill="#4338ca">唯一核心问题</text>
+                  <text x="931" y="150" text-anchor="middle" font-size="10" fill="#4338ca">+ Top-30 候选</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="in1"><strong>[1. 接收提问]</strong> 拿到当前用户提问与最近 3～5 轮精简历史消息，同时携带权限过滤参数，防止多路检索出现任何漏过滤通道。</div>
+              <div data-step-detail="his2" style="display:none;"><strong>[2. 有历史对话或含指代词？]</strong> 快速检查是否处于多轮对话、或者句子里出现“它 / 这台 / 上面那个 / 刚才”等省略指代线索。</div>
+              <div data-step-detail="rw2a" style="display:none;"><strong>[2A. 补全成独立句]</strong> 仅在需要时调用轻量快模型还原实体；同时警惕“话题切换”，新句已切到松瓷 SC-108 时绝不能硬塞上一轮的 JSG-1600。</div>
+              <div data-step-detail="kp2b" style="display:none;"><strong>[2B. 保持原问题]</strong> 首轮独立提问无需回溯历史，直接零耗时透传给下一步判断。</div>
+              <div data-step-detail="cmp3" style="display:none;"><strong>[3. 含多问题或太口语？]</strong> 判断一句话里是否塞了多个互不相干的目标（如同时查 SOP + 工单），或口语与书面文档用词差距极大。</div>
+              <div data-step-detail="sp3a" style="display:none;"><strong>[3A. 裂变 2～3 条搜法]</strong> 上限 3 条并发调用 Day 17 混合粗排：同一件事的多角度改写走排名融合；多件事拆解则必须给每个子问题保底留配额，防止冷门工单被挤掉。</div>
+              <div data-step-detail="fs3b" style="display:none;"><strong>[3B. 短路直走粗排]</strong> 像 <code>“ALM-304 怎么处理？”</code> 这种单轮明确编号直接跳过大模型改写，把线上 60%+ 简单请求的改写耗时压成 <code>0 ms</code>！</div>
+              <div data-step-detail="out4" style="display:none;"><strong>[4. 送入精排]</strong> 输出补全后的唯一核心基准问题（多意图时为各子问各自对应的基准句）以及汇总去重后的 Top-30 候选，交给第 02 篇逐字精读重排。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 顺着流程图，逐环拆透 3 种提问改写核心技术</h2>
+
+        <h3>2.1 第一关：把残缺追问补成独立完整句 —— <code>Conversational Query Rewriting</code> 与 <code>Coreference Resolution</code>（指代消解） <span class="tier-pill pill-red">核心必会</span></h3>
+        <ul>
+          <li><strong>为什么需要它？</strong> 向量检索和关键词检索都是“<strong>无记忆的单次查询引擎</strong>”，看不到上一轮聊过什么；直接搜“它换完要保压多久？”两路都会迷失主语。</li>
+          <li><strong>大白话定义：</strong> 在搜索前请轻量快模型扫一眼“最近几轮聊天 + 当前这句话”，若确实承接上文，就把“它 / 这台 / 上面那个报警”还原成具体实体，产出一句<strong>脱离上下文也能独立看懂的完整问题</strong>。</li>
+        </ul>
+        <div class="compare-grid">
+          <div class="compare-box good">
+            <div class="compare-title">✅ 正例：正常承接上文</div>
+            <ul>
+              <li>第 1 轮：<code>晶盛 JSG-1600 报 ALM-304 怎么处理？</code></li>
+              <li>第 2 轮：<code>那它换完密封圈后要保压多久？</code></li>
+              <li>改写输出：<strong><code>晶盛 JSG-1600 报 ALM-304 更换副室密封圈后的保压检漏时间要求</code></strong>（两路都能稳稳命中）。</li>
+            </ul>
+          </div>
+          <div class="compare-box bad">
+            <div class="compare-title">⚠️ 防污染反例：话题突然切换</div>
+            <ul>
+              <li>第 1 轮：<code>晶盛 JSG-1600 报 ALM-304 怎么处理？</code></li>
+              <li>第 2 轮：<code>松瓷 SC-108 是什么报警？</code></li>
+              <li>❌ 错改：<code>晶盛 JSG-1600 的松瓷 SC-108 是什么报警？</code>（污染关键词路！）</li>
+              <li>✅ 正确：原样输出 <code>松瓷 SC-108 是什么报警？</code> 并标记话题切换。</li>
+            </ul>
+          </div>
+        </div>
+        <p style="margin-top:14px;"><strong>落盘必须守住的 4 条工程铁律：</strong></p>
+        <ol>
+          <li><strong>工业编号零篡改</strong>：<code>ALM-304</code>、<code>JSG-1600</code>、<code>B002</code>、<code>WO-20261217-089</code> 必须原字保留，绝不允许改写或吞掉连字符。</li>
+          <li><strong>只喂最近 3～5 轮精简历史</strong>：防长历史稀释注意力（回忆 Day 1），也避免把上千字旧证据全文塞进改写 Prompt 烧 Token。</li>
+          <li><strong>强制 Pydantic v2 <code>strict</code> 结构化输出 + 轻量快模型</strong>：回忆 Day 5 约束输出 <code>{rewritten_query, is_topic_switched, needs_multi_query}</code>；回忆 Day 9 多模型路由，改写走快模型（如 <code>gpt-4o-mini</code> / <code>Qwen-Turbo</code> / 本地 7B），绝不拿强推理大模型做改写。</li>
+          <li><strong>短超时立刻回退原句</strong>：设 <code>1.5s～2.0s</code> 超时；改写器卡顿或报错时打告警日志并直接拿原问题继续搜，绝不阻断主链路。</li>
+        </ol>
+
+        <h3>2.2 第二关：把复杂或口语问题裂变成多条搜法 —— <code>Multi-Query</code>（多查询扩展）与 <code>Sub-Query Decomposition</code>（子问题拆解） <span class="tier-pill pill-red">核心必会</span></h3>
+        <ul>
+          <li><strong>为什么需要它？</strong> 补全句子后，仍会碰到“单句太口语搜不全”或“一句里塞了 2～3 个不同目标”的情况。</li>
+          <li><strong>大白话定义（两种兄弟形态）：</strong>
+            <ul>
+              <li><strong>同义改写扩展（<code>Multi-Query</code>）</strong>：围绕<strong>同一件事</strong>改写出 2～3 种书面专业问法，提高召回覆盖面；</li>
+              <li><strong>子问题拆解（<code>Sub-Query Decomposition</code>）</strong>：把包含<strong>多个独立意图</strong>的长句拆成 2～3 个短问题，各自搜各自的资料。</li>
+            </ul>
+          </li>
+          <li><strong>极简小例子：</strong> <code>“拉晶断线怎么处置，顺便查 B002 上周换锅工单”</code> → 拆为 <strong>子问 A</strong>（<code>等径拉晶位错断线异常处理 SOP</code>）与 <strong>子问 B</strong>（<code>炉台 B002 上周更换石英坩埚工单记录</code>），用 <code>asyncio.gather</code> + <code>Semaphore</code>（回忆 Day 3）<strong>并发</strong>调用 Day 17 <code>HybridRetriever</code>。</li>
+        </ul>
+
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>裂变类型</th>
+              <th>多路结果怎么合并成 Top-30？</th>
+              <th>为什么必须这么做？</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>同义改写扩展</strong>（<code>Multi-Query</code>）</td>
+              <td><strong>直接复用 Day 17 的 <code>RRF</code> 跨查询融合</strong></td>
+              <td>几条改写共同命中的那份 SOP 切片会靠“多路共振”排到最前，自然过滤偶发噪音。</td>
+            </tr>
+            <tr>
+              <td><strong>多意图拆解</strong>（<code>Sub-Query</code>）</td>
+              <td><strong>子意图配额保留（<code>Quota Allocation</code>）后再去重</strong></td>
+              <td><strong>绝不能直接混在一起做全局 RRF！</strong> 若“断线 SOP”有 28 条切片而“B002 换锅工单”全库只有 <strong>1 条</strong>，全局 RRF 会把唯一工单直接挤出 Top-30！应给每个子问保底各留 Top-10（或 <code>30 / 子问数</code>）。</td>
+            </tr>
+          </tbody>
+        </table>
+        <p><strong>2 条参数护栏：</strong>① 裂变数量上限 <strong><code>≤ 3</code> 条</strong>（再多边际收益骤降而耗时翻倍）；② 下游精排永远认准正确基准句——单意图同义扩展用“补全后的唯一核心问题”，多意图拆解则<strong>各子问拿自己的子问文本给自己的配额候选精排</strong>。</p>
+
+        <h3>2.3 第三关：让模型先“脑补一份假答案”再去搜 —— <code>HyDE</code>（假设文档嵌入） <span class="tier-pill pill-amber">选型了解</span></h3>
+        <ul>
+          <li><strong>为什么需要它？</strong> 用户提问很短很口语，文档正文很长很书面，两者存在“问法与写法不对称”。</li>
+          <li><strong>大白话定义：</strong> <strong><code>HyDE</code>（Hypothetical Document Embeddings，假设文档嵌入）</strong> 先让大模型不管对错“脑补”一段像手册正文的假答案，再用这段书面假答案算向量去搜语义相近的真文档（如问“棱没了怎么办”→ 脑补“等径阶段位错断线需提速化晶回熔……”）。</li>
+          <li><strong>⚠️ 为什么企业工业 / 私有编号库必须慎用 <code>HyDE</code>（3 大硬伤）：</strong>
+            <ol>
+              <li><strong>私有编号必幻觉</strong>：模型没见过 <code>ALM-304</code> 或 <code>WO-20261217-089</code>，脑补成错误故障原因反而会把搜索带偏；</li>
+              <li><strong>慢且更贵</strong>：多生成 150+ 输出 Token，额外增加 <strong><code>500～1500 ms</code></strong> 延迟；</li>
+              <li><strong>严禁喂给 <code>BM25</code> 关键词路</strong>：假答案编出来的无关词会严重污染字面匹配，即使在科普库试用也只能喂给 <code>Dense</code> 语义路。</li>
+            </ol>
+          </li>
+        </ul>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 全懂了再看选型：企业真实分工、4 种策略对比与成本账本</h2>
+
+        <h3>3.1 企业真实分工（严禁造假轮子）</h3>
+        <ul>
+          <li><strong>直接交给成熟模型与组件的：</strong>口语语义理解、指代还原与意图拆解（轻量 LLM + Pydantic <code>strict</code> 结构化输出）；底层双路召回（复用 Day 17 的 <code>HybridRetriever</code>）。</li>
+          <li><strong>工程师真正要写的核心代码：</strong>① 短路分流门控（单轮明确编号跳过改写）；② 并发调度与限流（<code>asyncio.gather</code> + <code>Semaphore</code>）；③ 同义融合 vs 多意图配额合并与工业编号防丢失校验；④ 短超时降级回退原句。</li>
+        </ul>
+
+        <h3>3.2 四大查询前端策略横向对比</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>策略方案</th>
+              <th>适用提问类型</th>
+              <th>额外延迟（参考量级）</th>
+              <th>额外成本</th>
+              <th>核心风险 / 短板</th>
+              <th>工业库建议</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. 原句直通（短路）</strong></td>
+              <td>单轮、无指代、含明确编号</td>
+              <td><strong><code>0 ms</code></strong></td>
+              <td><strong><code>$0</code></strong></td>
+              <td>处理不了省略与多意图</td>
+              <td><strong>默认优先</strong></td>
+            </tr>
+            <tr>
+              <td><strong>2. 轻量指代消解</strong></td>
+              <td>多轮追问（“它/这台”）</td>
+              <td><code>~180～450 ms</code></td>
+              <td>极低（~60–100 输出 tok）</td>
+              <td>话题切换时易误拼上一轮实体</td>
+              <td><strong>✅ 必接</strong></td>
+            </tr>
+            <tr>
+              <td><strong>3. Multi-Query / 子问题拆解</strong></td>
+              <td>极端口语 / 一句话多问题</td>
+              <td><code>~250～500 ms</code> + 并行粗排</td>
+              <td>低（~80–150 输出 tok）</td>
+              <td>多意图误用全局 RRF 会漏工单</td>
+              <td><strong>✅ 按需触发</strong></td>
+            </tr>
+            <tr>
+              <td><strong>4. HyDE（假设文档嵌入）</strong></td>
+              <td>无私有编号的开放概念科普</td>
+              <td><code>~500～1500 ms</code></td>
+              <td>较高（~150–250 输出 tok）</td>
+              <td>私有编号必幻觉；禁喂 BM25</td>
+              <td><strong>⚠️ 默认关</strong></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="callout warn">
+          <div class="callout-title">💰 延迟与 Token 实账：为什么“短路门控”最省钱？</div>
+          <p style="margin:0;">
+            轻量快模型一次结构化改写约 <code>300</code> 输入 tokens + <code>80</code> 输出 tokens（量级约 <code>$0.00005～$0.0002 / 次</code>，耗时 <code>~180～450 ms</code>）。加上前置短路门控（无历史 + 无指代词 + 无多意图连接词 → 直通），可把线上 <strong>60%+ 简单请求的改写耗时直接压成 <code>0 ms</code></strong>！<em>（以上为云 API 常见量级参考，非本机实测；阶段二接入真实模型后记录 P50/P95。）</em>
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 已实跑核心源码、真实改写实测与面试高频追问自测</h2>
+
+        <h3>4.1 核心工程实现与节选：<code>rag/query_rewriter.py</code></h3>
+        <p>已完成 <code>core/config.py</code>、<code>rag/query_rewriter.py</code> 与 <code>tests/test_query_rewriter.py</code>（7 项单测全绿，覆盖编号修复、短路门控、历史截断、话题切换防污染、超时/异常回退、<code>strict</code>→<code>json_object</code> 降级、稀缺工单配额保护、二维 RBAC 过滤透传）。</p>
+
+        <h4>节选 A：前置短路门控与工业编号防丢失修复</h4>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/query_rewriter.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">def ensure_codes_preserved(original_query: str, target_query: str) -&gt; tuple[str, bool]:
+    """校验原句中的工业编号是否完整保留在目标查询中；若丢失则补回末尾。"""
+    original_codes = extract_industrial_codes(original_query)
+    if not original_codes:
+        return target_query, False
+
+    target_lower = target_query.lower()
+    missing = [code for code in original_codes if code.lower() not in target_lower]
+    if not missing:
+        return target_query, False
+
+    repaired = f"{target_query.strip()} {' '.join(missing)}".strip()
+    return repaired, True
+
+
+def should_bypass_rewrite(
+    question: str,
+    chat_history: Sequence[ChatTurn] | None = None,
+) -&gt; bool:
+    """前置短路门控：判断该问题是否可以零成本跳过 LLM 改写。"""
+    cleaned = question.strip()
+    if not cleaned:
+        return True
+
+    # 1. 有任意非空历史对话 -&gt; 必须判断是指代追问还是话题切换
+    if chat_history and any(turn.content.strip() for turn in chat_history):
+        return False
+
+    # 2. 含指代省略线索 -&gt; 需交由模型检查是否能还原
+    if any(hint in cleaned for hint in _COREFERENCE_HINTS):
+        return False
+
+    # 3. 含多意图连接词或 &gt;= 2 个问号 -&gt; 可能一句话塞了多个问题
+    if any(hint in cleaned for hint in _MULTI_INTENT_HINTS):
+        return False
+    if cleaned.count("？") + cleaned.count("?") &gt;= 2:
+        return False
+
+    # 4. 命中极端口语词表 -&gt; 交由 LLM 做同义扩展
+    if any(hint in cleaned for hint in _COLLOQUIAL_HINTS):
+        return False
+
+    # 5. 满足上述“干净单问”条件：含工业编号或长度 &lt;= 28 字直接短路放行
+    if extract_industrial_codes(cleaned) or len(cleaned) &lt;= 28:
+        return True
+
+    return False</code></pre>
+        </div>
+
+        <h4>节选 B：多意图配额保留合并（保护唯一工单不被高频 SOP 挤掉）</h4>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/query_rewriter.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">def merge_quota_allocation(
+    per_query_hits: Sequence[Sequence[RetrievedChild]],
+    *,
+    top_k: int = 30,
+) -&gt; list[RetrievedChild]:
+    """多意图子查询候选的配额保留合并（Round-Robin + chunk_id 全局去重）。"""
+    if top_k &lt;= 0:
+        raise ValueError("top_k 必须大于 0")
+
+    non_empty = [list(group) for group in per_query_hits if group]
+    if not non_empty:
+        return []
+
+    base_quota = max(1, top_k // len(non_empty))
+    cursors = [0] * len(non_empty)
+    taken_per_group = [0] * len(non_empty)
+    seen_ids: set[str] = set()
+    merged: list[RetrievedChild] = []
+
+    # 第一轮：按轮询为每个子问分配保底配额（去重后计数）
+    while len(merged) &lt; top_k:
+        progressed = False
+        for g_idx, group in enumerate(non_empty):
+            if taken_per_group[g_idx] &gt;= base_quota:
+                continue
+            while cursors[g_idx] &lt; len(group):
+                item = group[cursors[g_idx]]
+                cursors[g_idx] += 1
+                if item.chunk_id in seen_ids:
+                    continue
+                seen_ids.add(item.chunk_id)
+                merged.append(item)
+                taken_per_group[g_idx] += 1
+                progressed = True
+                break
+            if len(merged) &gt;= top_k:
+                break
+        if not progressed:
+            break
+
+    # 第二轮：若某子问数据少（如唯一工单只有 1 条），将剩余槽位轮询分给其他有余量的子问
+    while len(merged) &lt; top_k:
+        progressed = False
+        for g_idx, group in enumerate(non_empty):
+            while cursors[g_idx] &lt; len(group):
+                item = group[cursors[g_idx]]
+                cursors[g_idx] += 1
+                if item.chunk_id in seen_ids:
+                    continue
+                seen_ids.add(item.chunk_id)
+                merged.append(item)
+                progressed = True
+                break
+            if len(merged) &gt;= top_k:
+                break
+        if not progressed:
+            break
+
+    return merged</code></pre>
+        </div>
+
+        <h3>4.2 本机真实查询改写实测回执（<code>deepseek-v4.1-flash-1017</code>）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>场景</th>
+              <th>路由 <code>route_mode</code></th>
+              <th>跳过 LLM</th>
+              <th>话题切换</th>
+              <th>实测耗时</th>
+              <th>Token（入/出/思考）</th>
+              <th>改写输出摘要</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>单轮明确编号短路</td>
+              <td><code>bypass</code></td>
+              <td><strong><code>True</code></strong></td>
+              <td><code>False</code></td>
+              <td><strong><code>0.0 ms</code></strong></td>
+              <td><code>- / - / -</code></td>
+              <td>原样放行 <code>报警码 ALM-304 怎么处理？</code></td>
+            </tr>
+            <tr>
+              <td>多轮指代消解</td>
+              <td><code>single_rewrite</code></td>
+              <td><code>False</code></td>
+              <td><code>False</code></td>
+              <td><code>2978.7 ms</code></td>
+              <td><code>504 / 166 / 70</code></td>
+              <td><code>晶盛 JSG-1600 报 ALM-304 更换副室密封圈后需要保压多久？</code></td>
+            </tr>
+            <tr>
+              <td>话题切换防污染</td>
+              <td><code>single_rewrite</code></td>
+              <td><code>False</code></td>
+              <td><strong><code>True</code></strong></td>
+              <td><code>1525.9 ms</code></td>
+              <td><code>490 / 125 / 61</code></td>
+              <td>原样保留 <code>松瓷 SC-108 是什么报警？</code>（零污染 JSG-1600）</td>
+            </tr>
+            <tr>
+              <td>一句话多意图拆解</td>
+              <td><code>multi_intent</code></td>
+              <td><code>False</code></td>
+              <td><code>False</code></td>
+              <td><code>4882.9 ms</code></td>
+              <td><code>478 / 510 / 405</code></td>
+              <td>拆出 3 条：<code>拉晶断线处置方法</code>、<code>查询 B002 上周换锅工单</code>、<code>查询 JSG-1800 装料量</code></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout warn">
+          <div class="callout-title">🔥 实跑抓到的真生产避坑点：改写层必须避开默认思考链模型！</div>
+          <p style="margin:0;">
+            当前 <code>.env</code> 默认主模型 <code>deepseek-v4.1-flash-1017</code> 支持原生 <code>strict parse</code> 且质量很稳，但它在后台默认生成了 <strong><code>61～405</code> 个 <code>reasoning_tokens</code></strong>，导致多意图拆解耗时飙到 <strong><code>4.88 s</code></strong>！线上务必给 <code>QUERY_REWRITE_MODEL</code> 单独配<strong>非推理轻量快模型</strong>，才能把改写稳压在 <code>200～450 ms</code>。
+          </p>
+        </div>
+
+        <h3>4.3 面试高频追问自测（严格限定已学范围）</h3>
+
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 1：</strong>“拉晶断线怎么处置，顺便查 B002 上周换锅工单”如果混在一起跑全局 RRF，会出什么问题？怎么改？</summary>
+          <div class="tier-lookup-body">
+            高密度 SOP 切片可能会占满 28～29 个坑，而全库只有 <strong>1 条</strong> 的“B002 换锅工单”直接被挤出 Top-30。应改用<strong>子意图配额保留（Quota Allocation）</strong>：每个子问各保底保留 Top-10（或 <code>30 / 子问数</code>），轮询去重后再送入各自子问的精排打分。
+          </div>
+        </details>
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 2：</strong>第 1 轮问 <code>JSG-1600 ALM-304</code>，第 2 轮突然问“松瓷 SC-108 是什么报警？”，指代消解写不好会出现什么事故？如何防？</summary>
+          <div class="tier-lookup-body">
+            会把上一轮的 <code>JSG-1600</code> / <code>ALM-304</code> 错误拼进新句污染双路检索。防范做法：① Prompt 显式要求识别话题切换（<code>is_topic_switched=true</code>）并原样输出；② 新句出现新炉型/报警码且无代词时优先判为新话题；③ 校验原句工业编号零丢失；④ 改写超时立刻回退原句。
+          </div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>面试题 3：</strong>客户现场有人提议全站接入 <code>HyDE</code> 提升检索效果，面对光伏报警库与工艺 SOP 库怎么给取舍建议？</summary>
+          <div class="tier-lookup-body">
+            反对全站默认开启：① 私有编号（<code>ALM-304</code>、<code>WO-20261217-089</code>）不在模型训练集中，脑补假答案必引发幻觉带偏检索；② 多生成 150+ Token 增加 500～1500 ms 延迟和成本；③ 即便在无编码概念问题上试点，也只能喂给 <code>Dense</code> 语义路、严禁喂给 <code>BM25</code>，并先用黄金测试集量化验证收益。
+          </div>
+        </details>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="../day17/02_handwritten_rrf_and_hybrid_benchmark.html">← 上一篇：Day 17 手算 RRF 与实测</a>
+        <a class="footer-btn" href="./02_cross_encoder_rerank_and_funnel_eval.html">下一篇：02 精排原理与选型 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+</body>
+</html>

@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>03｜上线前最后一道关：模拟几十人同时狂点，给模块二代码做一次全面体检</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="./00_overview.html">00 导学</a>
+        <a class="nav-pill" href="./01_async_long_task_redis.html">01 异步长任务</a>
+        <a class="nav-pill" href="./02_sse_reconnect_last_event_id.html">02 断网续播</a>
+        <a class="nav-pill active" href="./03_module2_loadtest_and_review.html">03 压测与体检</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">Day 11 · 目标 3（20 分）</span>
+        </div>
+        <h1>上线前最后一道关：模拟几十人同时狂点，给模块二代码做一次全面体检</h1>
+        <p class="hero-lead">
+          自己电脑上点一次跑得飞快，不代表交接班时 50 个司炉工同时点开不会卡死雪崩。作为模块二的收官课，今天我们写一套贴近真实车间配比的并发压测脚本，再用 5 条资深后端红线给整套代码做一次彻底的上线前体检。
+        </p>
+        <div class="meta-row">
+          <span>📁 本篇落地文件：<code>stage2_code/src/solar_cz_ai/scripts/bench_module2_e2e.py</code></span>
+          <span>🛡️ 体检范围：Day 3 ～ Day 11 全量模块二代码</span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 单人测试全绿跑得飞快，为什么一上 50 并发就全线雪崩？</h2>
+        <div class="compare-grid">
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 只做“自己点一次”测出的假象</div>
+            <ul>
+              <li><strong>平均值掩盖长尾卡顿</strong>：平均耗时只有 1 秒，其实最倒霉的那批用户已经等了 18 秒直接报错退出。</li>
+              <li><strong>冷门接口夹带阻塞炸弹</strong>：某个工具函数里悄悄写了同步睡眠或同步请求，1 个人玩看不出来，50 人并发时把整条线程堵死，连健康检查接口都打不通。</li>
+              <li><strong>测不出断网补帧和限流保护</strong>：根本不知道高并发下究竟是限流起作用了，还是代码真的崩溃了。</li>
+            </ul>
+          </div>
+          <div class="compare-box good">
+            <div class="compare-title">✅ 一次合格的上线前综合压测要看到什么</div>
+            <ul>
+              <li><strong>按车间真实比例混着发</strong>：把快问答、流式吐字、长任务提交+断网重连、限流边界全部混在一起同时跑。</li>
+              <li><strong>同时盯住心跳与分位耗时</strong>：压测期间另派一个独立巡检员每 0.2 秒探一次健康接口，抓出任何偷偷卡住循环的隐患。</li>
+              <li><strong>自动给出明确过关门槛</strong>：只要有哪怕 1 个未捕获崩溃或心跳卡顿超标，脚本直接判“不准上线”。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">2</span> 先看全局：普通测平均耗时 vs 全链路混合门禁压测</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击图上节点，看清一套真正的生产级压测脚本是如何同时调度“混合流量、独立存活巡检、门禁判定”三条线的。
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 模块二全链路混合压测流程图</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tier-pill pill-blue" data-flow-counter>第 1 / 5 步</span>
+              <button class="btn" data-flow-prev type="button">← 上一步</button>
+              <button class="btn" data-flow-next type="button">下一步 →</button>
+              <button class="btn btn-primary" data-flow-play type="button">▶ 自动演练</button>
+            </div>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 860 245" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="164" y1="68" x2="218" y2="68" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr3)"/>
+                <line x1="164" y1="168" x2="218" y2="168" stroke="#059669" stroke-width="2" marker-end="url(#arr3)"/>
+                <line x1="418" y1="68" x2="478" y2="112" stroke="#64748b" stroke-width="2" marker-end="url(#arr3)"/>
+                <line x1="418" y1="168" x2="478" y2="124" stroke="#64748b" stroke-width="2" marker-end="url(#arr3)"/>
+                <line x1="636" y1="118" x2="686" y2="118" stroke="#64748b" stroke-width="2" marker-end="url(#arr3)"/>
+
+                <g class="svg-node" data-step="l1">
+                  <rect x="20" y="34" width="144" height="68" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="92" y="62" text-anchor="middle" font-size="12.5" font-weight="700" fill="#312e81">1. 控制并发上限</text>
+                  <text x="92" y="82" text-anchor="middle" font-size="11" fill="#4338ca">信号量并发爬坡</text>
+                </g>
+
+                <g class="svg-node" data-step="l2">
+                  <rect x="220" y="28" width="198" height="80" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="319" y="56" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0c4a6e">2. 按比例发混合请求</text>
+                  <text x="319" y="76" text-anchor="middle" font-size="11" fill="#0369a1">80% 流式快问答 (含缓存)</text>
+                  <text x="319" y="94" text-anchor="middle" font-size="11" fill="#0369a1">20% 长任务+故意断网续播</text>
+                </g>
+
+                <g class="svg-node" data-step="l3">
+                  <rect x="20" y="134" width="398" height="68" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="219" y="162" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">3. 同步开启后台健康巡检员</text>
+                  <text x="219" y="182" text-anchor="middle" font-size="11" fill="#047857">全程每 200ms 测一次 /healthz，专抓偷偷堵死循环的同步阻塞代码</text>
+                </g>
+
+                <g class="svg-node" data-step="l4">
+                  <polygon points="558,72 638,118 558,164 478,118" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="558" y="114" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">0 个 5xx 且</text>
+                  <text x="558" y="130" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">心跳不卡顿吗？</text>
+                </g>
+
+                <g class="svg-node" data-step="l5">
+                  <rect x="688" y="82" width="152" height="72" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="764" y="112" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">5. 输出门禁结论</text>
+                  <text x="764" y="132" text-anchor="middle" font-size="11" fill="#047857">PASS ✅ 或 FAIL ❌</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="l1"><strong>[第 1 步]</strong> 用信号量 <code>asyncio.Semaphore(20)</code> 控制并发爬坡，既能压出真实并发压力，又不会瞬间把测试机自己端口耗尽。</div>
+              <div data-step-detail="l2" style="display:none;"><strong>[第 2 步]</strong> 模拟车间真实流量配比：80% 走流式接口（里面一半是命中语义缓存的高频 SOP 问题），20% 提交 202 长任务并在收到第 1 帧后故意掐断重连。</div>
+              <div data-step-detail="l3" style="display:none;"><strong>[第 3 步]</strong> 独立协程每 200ms 请求一次 <code>/healthz</code>。记住：健康接口不连任何外部大模型，它一旦变慢就是铁证——本地异步事件循环一定被阻塞了！</div>
+              <div data-step-detail="l4" style="display:none;"><strong>[第 4 步]</strong> 分清保护与故障：允许高峰出现 <code>429 限流</code>，但真实未捕获 <code>5xx 崩溃</code> 必须为 0，且健康探针 P95 必须小于 80 毫秒。</div>
+              <div data-step-detail="l5" style="display:none;"><strong>[第 5 步]</strong> 打印出各状态码分布、TTFT P95 与上线准入结论，直接作为模块二毕业凭证。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 顺着流程认识压测必盯的 4 个核心体检指标</h2>
+        <div class="concept-grid">
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 1：不能看平均耗时，那到底看哪个指标才能代表绝大多数用户的真实体感？</div>
+            <div class="concept-title">📘 指标 1：TTFT P95（首字延迟 95 分位）</div>
+            <p>
+              把所有流式请求“从发出到吐出第一个字”的耗时从小到大排个序，取第 95% 位置的值（即 95% 的人都比这个时间快）。通常要求缓存命中小于 80ms，穿透调大模型小于 1.8s。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 2：业务接口都能成功，怎么抓出隐藏在代码角落的同步阻塞写法？</div>
+            <div class="concept-title">📘 指标 2：独立 <code>/healthz</code> 存活探针 P95/P99</div>
+            <p>
+              只要某个协程里误写了同步阻塞调用，单线程事件循环就会瞬间卡住，原本 3ms 返回的 <code>/healthz</code> 探针延迟立刻飙升到几百毫秒以上，一抓一个准。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 3：压测出现 429 报错了，是不是说明系统不合格？</div>
+            <div class="concept-title">📘 指标 3：<code>429 限流保护</code> vs <code>5xx 程序崩溃</code> 分类比</div>
+            <p>
+              高峰期出现少量 <code>429 Too Many Requests</code> 说明 Day 9 的 Token 限流器稳稳保护了上游配额，是<strong>健康受控的表现</strong>；只有出现未捕获的 <code>500/502/504</code> 才算真正故障。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 4：怎么用脚本自动验证断线续播代码没写错？</div>
+            <div class="concept-title">📘 指标 4：故意掐断重连后的终态送达率</div>
+            <p>
+              在脚本里随机挑一批长任务，故意收完第一帧就断开连接，然后再带 <code>Last-Event-ID</code> 重连，校验最后一定能完整收到 <code>done</code> 终态，要求成功率 100%。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 互动压测诊断实验室：亲手拧开隐患开关看系统如何雪崩</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          拖动并发滑块，再试着勾选下面 3 个“经典线上作死隐患”，实时看四大指标如何恶化：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🎛️ 模拟生产网关压测台</span>
+            <span class="tier-pill pill-blue" id="lt-conc-label">并发用户：40</span>
+          </div>
+          <div class="lab-controls">
+            <label style="font-weight:700;font-size:0.92rem;">
+              并发数：
+              <input type="range" id="lt-conc" min="10" max="200" step="10" value="40" style="vertical-align:middle;" />
+            </label>
+            <label style="font-size:0.9rem;cursor:pointer;"><input type="checkbox" id="lt-bug-sync" /> ⚠️ 混入同步阻塞 IO</label>
+            <label style="font-size:0.9rem;cursor:pointer;"><input type="checkbox" id="lt-bug-nocache" /> ⚠️ 关闭语义缓存</label>
+            <label style="font-size:0.9rem;cursor:pointer;"><input type="checkbox" id="lt-bug-pool" /> ⚠️ 连接池过小 (max=10)</label>
+          </div>
+          <div class="lab-stage">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;">
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.88rem;"><span>TTFT P95</span><strong id="lt-ttft-val">0.85 s</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="lt-ttft-bar"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.88rem;"><span>/healthz 探针延迟</span><strong id="lt-hz-val">6 ms</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="lt-hz-bar"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.88rem;"><span>5xx 错误率</span><strong id="lt-err-val">0.0 %</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="lt-err-bar"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.88rem;"><span>分钟账单估值</span><strong id="lt-cost-val">$0.18</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="lt-cost-bar"></div></div>
+              </div>
+            </div>
+            <div class="lab-inspector" id="lt-diag">🩺 诊断结论：当前架构健康！事件循环无阻塞、两级缓存分担了绝大部分高频流量。</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 写代码落盘：模块二全链路混合压测脚本</h2>
+        <div class="stepper" data-stepper>
+          <div class="stepper-tabs">
+            <button class="step-btn active" type="button" data-step-target="lv0">V0 · 单接口并发测均值</button>
+            <button class="step-btn" type="button" data-step-target="lv1">V1 · P95 分位 + /healthz 探针</button>
+            <button class="step-btn" type="button" data-step-target="lv2">V2 · 全链路混合门禁脚本</button>
+          </div>
+
+          <div class="step-panel active" data-step-panel="lv0">
+            <div class="code-wrap">
+              <div class="code-head"><span>V0 · 只能看出平均耗时的粗糙脚本</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python">import asyncio, time, httpx
+
+async def main():
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", timeout=30) as client:
+        t0 = time.perf_counter()
+        resps = await asyncio.gather(*[client.get("/healthz") for _ in range(50)])
+        print("50 并发耗时:", round(time.perf_counter() - t0, 3), "s", len(resps))</code></pre>
+            </div>
+            <div class="callout pain">
+              <div class="callout-title">💥 为什么 V0 骗了你？</div>
+              <p style="margin:0;">没测 P95 长尾、没测流式首字 TTFT、没有持续后台探活、也没测断线补帧。</p>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="lv1">
+            <div class="syntax-tip">
+              🐍 <strong>引入两个实用辅助函数（2 句话说透）</strong>：<br>
+              1. <code>percentile(vals, 0.95)</code>：把耗时排个序取第 95% 位置的值，专门抓长尾毛刺；<br>
+              2. <code>healthz_probe</code>：用 <code>asyncio.Event()</code> 做停止开关，在主压测全程每 200ms 测一次 <code>/healthz</code>。
+            </div>
+            <div class="code-wrap">
+              <div class="code-head"><span>V1 · 百分位统计 + 独立存活探针</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="3-18">import asyncio, time, httpx
+
+def percentile(values: list[float], ratio: float) -&gt; float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, int(len(ordered) * ratio))
+    return ordered[idx]
+
+async def healthz_probe(client: httpx.AsyncClient, stop: asyncio.Event, samples: list[float]):
+    """在主压测全程独立巡检 /healthz，专门抓隐藏的同步阻塞代码。"""
+    while not stop.is_set():
+        t0 = time.perf_counter()
+        resp = await client.get("/healthz")
+        if resp.status_code == 200:
+            samples.append((time.perf_counter() - t0) * 1000)  # 转为毫秒
+        await asyncio.sleep(0.2)</code></pre>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="lv2">
+            <div class="code-wrap">
+              <div class="code-head"><span>V2 · scripts/bench_module2_e2e.py（混合流量 + 上线门禁）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="10-32,35-49">import asyncio, time, httpx
+from collections import Counter
+
+async def run_stream_ttft(client: httpx.AsyncClient, query: str) -&gt; tuple[int, float]:
+    """测流式接口首字延迟 TTFT（拿到第一行 data: 立即记时）。"""
+    t0 = time.perf_counter()
+    async with client.stream("POST", "/v1/chat/stream", json={"query": query}) as resp:
+        if resp.status_code != 200:
+            return resp.status_code, (time.perf_counter() - t0) * 1000
+        async for line in resp.aiter_lines():
+            if line.startswith("data:"):
+                return 200, (time.perf_counter() - t0) * 1000
+    return 200, (time.perf_counter() - t0) * 1000
+
+async def run_job_and_resume(client: httpx.AsyncClient, idem: str) -&gt; tuple[int, bool]:
+    """提交 202 长任务 → 收第 1 帧后故意掐断 → 带 Last-Event-ID 重连直到 done。"""
+    r = await client.post("/v1/jobs/diagnose", headers={"Idempotency-Key": idem}, json={"furnaces": ["W1-A018"]})
+    if r.status_code != 202:
+        return r.status_code, False
+    job_id = r.json()["job_id"]
+    last_id = None
+    async with client.stream("GET", f"/v1/jobs/{job_id}/events") as s1:
+        async for line in s1.aiter_lines():
+            if line.startswith("id: "):
+                last_id = line.removeprefix("id: ").strip()
+                break  # 收到第 1 帧立刻模拟断网！
+    async with client.stream("GET", f"/v1/jobs/{job_id}/events", headers={"Last-Event-ID": last_id or ""}) as s2:
+        async for line in s2.aiter_lines():
+            if line.startswith("event: done"):
+                return 202, True  # 成功续传直到终态 done！
+    return 202, False
+
+async def main() -&gt; None:
+    sem = asyncio.Semaphore(20)
+    status_cnt: Counter[int] = Counter()
+    ttft_ms: list[float] = []
+    hz_ms: list[float] = []
+    stop = asyncio.Event()
+
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:8000", timeout=30) as client:
+        probe = asyncio.create_task(healthz_probe(client, stop, hz_ms))
+        async def worker(i: int):
+            async with sem:
+                if i % 5 == 0:
+                    code, ok = await run_job_and_resume(client, f"bench-{i}")
+                    status_cnt[code if ok else 500] += 1
+                else:
+                    q = "单晶炉液面抖动怎么处理？" if i % 2 == 0 else f"排查炉台 W1-A0{i % 20:02d} 异常"
+                    code, dt = await run_stream_ttft(client, q)
+                    status_cnt[code] += 1
+                    ttft_ms.append(dt)
+
+        await asyncio.gather(*[worker(i) for i in range(60)])
+        stop.set()
+        await probe
+
+    p95_hz = percentile(hz_ms, 0.95)
+    err_5xx = sum(v for k, v in status_cnt.items() if k &gt;= 500)
+    passed = (err_5xx == 0) and (p95_hz &lt; 80.0)
+    print(f"状态分布={dict(status_cnt)} | TTFT_P95={percentile(ttft_ms, 0.95):.1f}ms | /healthz_P95={p95_hz:.1f}ms")
+    print("上线门禁:", "PASS ✅" if passed else "FAIL ❌")</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 模块二毕业终极体检：10 年资深后端 5 大生产红线</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          逐条核对你的 <code>stage2_code/</code> 代码，全部勾绿才能放心迈进下周模块三 RAG：
+        </p>
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;">
+          <div class="meter-track" style="flex:1;"><div class="meter-fill" id="ck-bar"></div></div>
+          <strong id="ck-pct" style="min-width:130px;">就绪度：0%</strong>
+        </div>
+
+        <div id="ck-list" style="display:flex;flex-direction:column;gap:12px;">
+          <label class="tier-card" style="margin:0;cursor:pointer;">
+            <input type="checkbox" class="ck-item" /> <strong>1. 事件循环纯净 + 连接池舱壁隔离</strong>
+            <div style="font-size:0.9rem;color:var(--muted);margin-top:4px;">❌ 路由内临时建 <code>AsyncOpenAI()</code> 或写同步 <code>time.sleep</code> → ✅ <code>lifespan</code> 单例独立连接池，阻塞调用卸载 <code>asyncio.to_thread</code></div>
+          </label>
+          <label class="tier-card" style="margin:0;cursor:pointer;">
+            <input type="checkbox" class="ck-item" /> <strong>2. 超时、退避重试、降级与取消防泄漏闭环</strong>
+            <div style="font-size:0.9rem;color:var(--muted);margin-top:4px;">❌ 无界死等或 400 错误也瞎重试 → ✅ 只对 429/5xx 指数退避 + 主备模型切换 + 流式首包/包间超时 + <code>async with</code> 关流</div>
+          </label>
+          <label class="tier-card" style="margin:0;cursor:pointer;">
+            <input type="checkbox" class="ck-item" /> <strong>3. Pydantic v2 强契约与异常脱敏边界</strong>
+            <div style="font-size:0.9rem;color:var(--muted);margin-top:4px;">❌ 直接把 <code>str(e)</code> 抛给前端泄密 → ✅ <code>strict</code> Schema 校验 + 统一脱敏错误码与 <code>trace_id</code></div>
+          </label>
+          <label class="tier-card" style="margin:0;cursor:pointer;">
+            <input type="checkbox" class="ck-item" /> <strong>4. 多租户隔离、硬实体防串台与 SecretStr</strong>
+            <div style="font-size:0.9rem;color:var(--muted);margin-top:4px;">❌ 裸用 <code>0.85</code> 阈值 → ✅ 租户/角色前置隔离 + 炉号硬锚点守卫 + 生产密钥 Fail-fast</div>
+          </label>
+          <label class="tier-card" style="margin:0;cursor:pointer;">
+            <input type="checkbox" class="ck-item" /> <strong>5. 全链路 Trace ID、TTFT 与成本账本</strong>
+            <div style="font-size:0.9rem;color:var(--muted);margin-top:4px;">❌ 只靠控制台 <code>print</code> 排障 → ✅ 中间件透传 <code>X-Trace-ID</code> + <code>cached_tokens</code> 与节省费用台账</div>
+          </label>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">7</span> 真到生产上线时：自写压测脚本 vs Locust vs k6 怎么选？</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          压测工具按实际研发阶段挑对最合适的那一个，业界真正主流的就这 3 种：
+        </p>
+        <div class="prod-grid">
+          <div class="prod-card">
+            <span class="tier-pill pill-blue">AI 协议特化 / 研发联调自测</span>
+            <h4>Python asyncio + httpx 自写脚本</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              最适合测 SSE 首字 TTFT、<code>Last-Event-ID</code> 断线补帧准确性，断言粒度极细，直接跟业务仓库一起跑。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-green">Python 团队全链路业务压测</span>
+            <h4>Locust</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              纯 Python 编写用户行为剧本（先登录、发多轮问答、提交长任务），自带实时曲线 Web 控制台与分布式压测，AI 团队普及率最高。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-amber">高吞吐网关与 CI/CD 门禁</span>
+            <h4>Grafana k6</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              Go 语言内核极省压测机资源，原生支持 Thresholds 硬门禁（如 <code>p(95)&lt;800ms</code> 不满足直接阻塞发布），云原生 CI 压测标准。
+            </p>
+          </div>
+        </div>
+
+        <div class="interview-quote">
+          <strong>🎤 面试加分答法：</strong>
+          <p style="margin:6px 0 0;font-size:0.95rem;">
+            “压测 AI 网关不能只看 QPS，因为 SSE 是长连接而且核心关注首字 TTFT 和断线续传完整性。联调期我们用 <code>asyncio + httpx</code> 写混合比例脚本并挂一个独立 <code>/healthz</code> 探针抓事件循环阻塞；团队压测面板用 Locust，上线 CI 门禁交由 k6 把关。”
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">8</span> 模块二收官模拟面试（2 题）</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 压测时发现业务接口成功率 100%，但独立巡检的 <code>/healthz</code> 延迟却飙升到了 1.4 秒，最可能的原因是什么？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. 上游大模型服务器机房网络抖动</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 某个异步接口里误用了同步阻塞调用，短暂卡死了本地单线程事件循环</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. FastAPI 的 /healthz 路由太复杂</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：<code>/healthz</code> 根本不调大模型，它变慢直接坐实了本地单线程事件循环被某段同步阻塞操作霸占了。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 全链路压测跑出了 3% 的 <code>429</code> 和 0% 的 <code>500</code>，应该如何评价这次压测结果？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="true" type="button">A. 健康受控！限流器成功挡住了超额流量，保住了核心服务 0 崩溃</button>
+            <button class="quiz-opt" data-correct="false" type="button">B. 线上严重 Bug，必须删掉限流器把 429 变成 0%</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 把 429 全改成 200 返回空字符串</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：限流器本来就是要在流量超出配额时返回清晰的 <code>429</code> 降级保护上游，绝不能放任过载把整条链路拖成 <code>5xx</code> 雪崩。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./02_sse_reconnect_last_event_id.html">← 上一篇：02 断网续播</a>
+        <a class="footer-btn" href="../../index.html">🎉 返回学习中心</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const concEl = document.getElementById("lt-conc");
+      const concLabel = document.getElementById("lt-conc-label");
+      const bugSync = document.getElementById("lt-bug-sync");
+      const bugNoCache = document.getElementById("lt-bug-nocache");
+      const bugPool = document.getElementById("lt-bug-pool");
+
+      const ttftVal = document.getElementById("lt-ttft-val");
+      const ttftBar = document.getElementById("lt-ttft-bar");
+      const hzVal = document.getElementById("lt-hz-val");
+      const hzBar = document.getElementById("lt-hz-bar");
+      const errVal = document.getElementById("lt-err-val");
+      const errBar = document.getElementById("lt-err-bar");
+      const costVal = document.getElementById("lt-cost-val");
+      const costBar = document.getElementById("lt-cost-bar");
+      const diag = document.getElementById("lt-diag");
+
+      function updateLab() {
+        const c = parseInt(concEl.value, 10);
+        concLabel.textContent = "并发用户：" + c;
+
+        let ttft = 0.65 + (c / 200) * 0.7;
+        let hz = 4 + (c / 200) * 14;
+        let err = c > 160 ? (c - 160) * 0.05 : 0;
+        let cost = (c / 40) * 0.14;
+
+        const notes = [];
+        if (bugSync.checked) {
+          hz += c * 8.5;
+          ttft += c * 0.032;
+          err += 4.2;
+          notes.push("事件循环被同步调用堵死，/healthz 探针延迟失控飙升，K8s 即将重启容器！");
+        }
+        if (bugNoCache.checked) {
+          cost *= 2.8;
+          ttft += 0.9;
+          notes.push("关闭语义缓存后所有高频 SOP 提问全部穿透大模型，分钟级账单暴涨近 3 倍！");
+        }
+        if (bugPool.checked && c >= 30) {
+          const overflow = (c - 10) / 15;
+          ttft += overflow * 0.45;
+          err += Math.min(38, overflow * 2.1);
+          notes.push("httpx 连接池 max_connections=10 严重不足，大量请求死在等待连接池超时上！");
+        }
+
+        ttftVal.textContent = ttft.toFixed(2) + " s";
+        ttftBar.style.width = Math.min(100, (ttft / 8) * 100) + "%";
+        ttftBar.style.background = ttft > 2.5 ? "var(--red)" : ttft > 1.5 ? "var(--amber)" : "var(--green)";
+
+        hzVal.textContent = Math.round(hz) + " ms";
+        hzBar.style.width = Math.min(100, (hz / 800) * 100) + "%";
+        hzBar.style.background = hz > 100 ? "var(--red)" : "var(--green)";
+
+        errVal.textContent = err.toFixed(1) + " %";
+        errBar.style.width = Math.min(100, err * 2.5) + "%";
+        errBar.style.background = err > 1 ? "var(--red)" : "var(--green)";
+
+        costVal.textContent = "$" + cost.toFixed(2);
+        costBar.style.width = Math.min(100, (cost / 2.0) * 100) + "%";
+        costBar.style.background = cost > 0.8 ? "var(--amber)" : "var(--blue)";
+
+        if (notes.length === 0) {
+          diag.innerHTML = "🩺 <strong>诊断结论</strong>：当前网关体征健康！" + c + " 并发下事件循环畅通、连接池游刃有余。";
+        } else {
+          diag.innerHTML = "🚨 <strong>雪崩根因定位</strong>：<br>• " + notes.join("<br>• ");
+        }
+      }
+
+      [concEl, bugSync, bugNoCache, bugPool].forEach((el) => el.addEventListener("input", updateLab));
+      updateLab();
+
+      const cks = Array.from(document.querySelectorAll(".ck-item"));
+      const ckBar = document.getElementById("ck-bar");
+      const ckPct = document.getElementById("ck-pct");
+      function updateChecks() {
+        const done = cks.filter((c) => c.checked).length;
+        const pct = Math.round((done / cks.length) * 100);
+        ckBar.style.width = pct + "%";
+        ckPct.textContent = "就绪度：" + pct + "% (" + done + "/" + cks.length + ")";
+      }
+      cks.forEach((c) => c.addEventListener("change", updateChecks));
+      updateChecks();
+    })();
+  </script>
+</body>
+</html>

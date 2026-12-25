@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>03｜模块二高压面试题卡库：12 道企业真题连环追问与错题防复发训练场</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .fc-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .fc-filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .fc-chip {
+      font-family: inherit;
+      font-size: 0.86rem;
+      font-weight: 600;
+      padding: 6px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--muted);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .fc-chip:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .fc-chip.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .fc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .fc-card {
+      border: 1px solid var(--border);
+      border-left: 5px solid var(--accent);
+      border-radius: var(--radius-sm);
+      background: var(--card);
+      padding: 16px 20px;
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+    .fc-card.is-mastered {
+      border-left-color: var(--green);
+      background: color-mix(in srgb, var(--green-soft) 28%, var(--card));
+    }
+    .fc-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .fc-q {
+      font-weight: 800;
+      font-size: 1.02rem;
+      color: var(--text-strong);
+      flex: 1;
+      min-width: 240px;
+    }
+    .fc-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .fc-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+    .fc-answer {
+      display: none;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px dashed var(--border-strong);
+      font-size: 0.94rem;
+    }
+    .fc-answer.show {
+      display: block;
+    }
+    .fc-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .fc-box {
+      padding: 12px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card-alt);
+    }
+    .fc-box.warn {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+    }
+    .fc-box.bad {
+      background: var(--red-soft);
+      border-color: var(--red-border);
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="./00_overview.html">00 导学</a>
+        <a class="nav-pill" href="./01_backlog_zero_and_locust_tuning.html">01 清零与压测调优</a>
+        <a class="nav-pill" href="./02_module2_architecture_atlas.html">02 模块二全景图</a>
+        <a class="nav-pill active" href="./03_module2_interview_flashcards.html">03 面试题卡库</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">Day 12 · 目标 2 后半（20 分）</span>
+        </div>
+        <h1>模块二高压面试题卡库：12 道企业真题连环追问与错题防复发训练场</h1>
+        <p class="hero-lead">
+          代码能跑通只是入场券，面试官真正考核的，是你能不能在 60 秒内把底层原理、故障现象、项目真实落地方案和取舍数字讲成一条逻辑严密的链条。这里精选 12 道严格贴合模块二真实进度的企业高频题，陪你把“背概念”彻底升级为“资深工程答法”。
+        </p>
+        <div class="meta-row">
+          <span>🎯 训练标准：全部 12 题不超纲（仅覆盖模块一与模块二已学内容）</span>
+          <span>💾 本地进度：掌握勾选自动保存在当前浏览器</span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 初级背题 vs 10 年资深工程师的高分答法</h2>
+        <div class="compare-grid">
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 初级“背概念式”回答</div>
+            <ul>
+              <li><strong>只有名词没有因果</strong>：“我们用了 Pydantic、AsyncOpenAI、Redis 语义缓存和指数退避，很稳。”——面试官一听就知道你在念工具名。</li>
+              <li><strong>被追问第二枪就哑火</strong>：一问“那为什么不能直接用 Python 字典限流？”或“400 报错你重试不重试？”，马上支支吾吾。</li>
+              <li><strong>没有数字和具体文件依据</strong>：说不出超时设几秒、阈值多少、串台怎么拦。</li>
+            </ul>
+          </div>
+          <div class="compare-box good">
+            <div class="compare-title">✅ 资深工程师“四步闭环”回答</div>
+            <ul>
+              <li><strong>① 一句话定性结论</strong>：先用 15 个字亮明立场，不绕弯子。</li>
+              <li><strong>② 底层因果讲透“为什么”</strong>：说清如果不这么做会引发什么阻塞、费用翻倍或串台事故。</li>
+              <li><strong>③ 绑进真实项目落点</strong>：直接说清在 <code>Solar-CZ AI Hub</code> 里怎么写的（防重头、舱壁隔离池、实体守卫）。</li>
+              <li><strong>④ 给量化数字与场景边界</strong>：报出压测前后对比或清晰交代“什么规模用什么方案”。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">2</span> 遇到高压追问怎么拆？5 步答题决策路径</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击图上节点，看清遇到常规真题和冷门延伸追问时如何稳住节奏不乱阵脚：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 面试现场 5 步拆题流程图</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tier-pill pill-blue" data-flow-counter>第 1 / 5 步</span>
+              <button class="btn" data-flow-prev type="button">← 上一步</button>
+              <button class="btn" data-flow-next type="button">下一步 →</button>
+              <button class="btn btn-primary" data-flow-play type="button">▶ 自动演练</button>
+            </div>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 880 235" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-i" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="162" y1="74" x2="210" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-i)"/>
+                <line x1="364" y1="74" x2="412" y2="74" stroke="#059669" stroke-width="2" marker-end="url(#arr-i)"/>
+                <text x="388" y="64" text-anchor="middle" font-size="11" font-weight="700" fill="#059669">否</text>
+                <line x1="287" y1="118" x2="287" y2="156" stroke="#d97706" stroke-width="2" marker-end="url(#arr-i)"/>
+                <text x="322" y="142" font-size="11" font-weight="700" fill="#d97706">是 (生僻延伸)</text>
+                <line x1="594" y1="74" x2="646" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-i)"/>
+                <path d="M 454 192 L 732 192 L 732 114" fill="none" stroke="#d97706" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-i)"/>
+
+                <g class="svg-node" data-step="i1">
+                  <rect x="18" y="38" width="144" height="72" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="90" y="66" text-anchor="middle" font-size="12.5" font-weight="700" fill="#312e81">1. 先复述核心约束</text>
+                  <text x="90" y="86" text-anchor="middle" font-size="11" fill="#4338ca">明确场景与规模</text>
+                </g>
+
+                <g class="svg-node" data-step="i2">
+                  <polygon points="287,28 364,74 287,118 210,74" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="287" y="70" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">是没背过的</text>
+                  <text x="287" y="86" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">冷门追问吗？</text>
+                </g>
+
+                <g class="svg-node" data-step="i3">
+                  <rect x="414" y="38" width="180" height="72" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="504" y="66" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">3. 四步法精准输出</text>
+                  <text x="504" y="86" text-anchor="middle" font-size="11" fill="#047857">结论→因果→代码→数字</text>
+                </g>
+
+                <g class="svg-node" data-step="i4">
+                  <rect x="120" y="158" width="334" height="64" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="287" y="184" text-anchor="middle" font-size="12" font-weight="700" fill="#78350f">4. 诚实定边界 + 用后端通理推演</text>
+                  <text x="287" y="204" text-anchor="middle" font-size="11" fill="#92400e">“这块我没实测过，但从高可用/无状态/权限原理看…”</text>
+                </g>
+
+                <g class="svg-node" data-step="i5">
+                  <rect x="648" y="38" width="186" height="72" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="741" y="66" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0c4a6e">5. 主动抛出一句权衡</text>
+                  <text x="741" y="86" text-anchor="middle" font-size="11" fill="#0369a1">把话题引向你的擅长区</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="i1"><strong>[第 1 步 · 先确认边界]</strong> 别一上来就背答案。先花 3 秒确认面试官问的是单机还是多进程、普通问答还是长耗时诊断。</div>
+              <div data-step-detail="i2" style="display:none;"><strong>[第 2 步 · 判断分支]</strong> 命中今天题卡里的 12 类核心问题走“否”；遇到超出当前实践范围的冷门细节走“是”。</div>
+              <div data-step-detail="i3" style="display:none;"><strong>[第 3 步 · 四步法输出]</strong> 结论先行 → 底层原因 → 在 <code>Solar-CZ AI Hub</code> 怎么落地的 → 压测指标或取舍数字，控制在 60～90 秒内说完。</div>
+              <div data-step-detail="i4" style="display:none;"><strong>[第 4 步 · 绝不瞎编]</strong> 技术面试最忌讳胡编 API。坦诚交代未实测部分，紧接着用 10 年后端的异步、缓存、幂等与隔离思维给出可靠工程方案，照样加分。</div>
+              <div data-step-detail="i5" style="display:none;"><strong>[第 5 步 · 掌握主动权]</strong> 结尾顺带提一句“比如我们踩过炉号语义缓存串台的坑，做了硬实体守卫”，自然引导面试官追问你的亮点。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 12 道企业高频面试题卡训练场（含连环追问）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          先默想 10 秒自己怎么答，再点击展开对比“高分 4 步答法”与“第 2 枪连环追问”。全部 12 题标绿即达面试就绪线！
+        </p>
+
+        <div class="lab-box" id="flashcard-lab">
+          <div class="lab-header">
+            <span class="lab-title">🃏 模块二面试题卡训练控制台</span>
+            <span class="tier-pill pill-blue" id="fc-progress-badge">已攻克 0 / 12 题（0%）</span>
+          </div>
+          <div class="lab-stage">
+            <div style="margin-bottom:14px;">
+              <div class="meter-track"><div class="meter-fill" id="fc-progress-bar"></div></div>
+            </div>
+
+            <div class="fc-toolbar">
+              <div class="fc-filter-bar">
+                <button class="fc-chip active" data-cat="all" type="button">全部 (12)</button>
+                <button class="fc-chip" data-cat="async" type="button">异步与配置 (2)</button>
+                <button class="fc-chip" data-cat="stream" type="button">流式与容错 (2)</button>
+                <button class="fc-chip" data-cat="tools" type="button">工具与结构化 (2)</button>
+                <button class="fc-chip" data-cat="gateway" type="button">降本与限流 (3)</button>
+                <button class="fc-chip" data-cat="jobs" type="button">长任务与压测 (3)</button>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn" id="fc-expand-all" type="button">全部展开</button>
+                <button class="btn" id="fc-collapse-all" type="button">全部收起</button>
+                <button class="btn btn-danger" id="fc-reset-master" type="button">↺ 重置打卡</button>
+              </div>
+            </div>
+
+            <div class="fc-list" id="fc-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 压轴必考题话术进化：2 分钟讲透你的 AI 网关</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          几乎每家都会问：“能用两分钟介绍一下你在 AI 后端 / 网关这块做了哪些工作吗？”切换下面三个版本感受表达段位的跃迁：
+        </p>
+        <div class="stepper" data-stepper>
+          <div class="stepper-tabs">
+            <button class="step-btn active" type="button" data-step-target="sp0">V0 · 流水账罗列名词</button>
+            <button class="step-btn" type="button" data-step-target="sp1">V1 · 说清痛点和对应方案</button>
+            <button class="step-btn" type="button" data-step-target="sp2">V2 · 资深后端+量化闭环高分稿</button>
+          </div>
+
+          <div class="step-panel active" data-step-panel="sp0">
+            <div class="callout pain">
+              <div class="callout-title">❌ V0 流水账（面试官听完毫无记忆点）</div>
+              <p style="margin:0;">
+                “我用 Python 的 FastAPI 接了 OpenAI 接口，加了 SSE 流式输出、Pydantic 校验，还做了 Function Calling、Redis 语义缓存、模型路由、Token 限流和异步任务队列。”
+              </p>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="sp1">
+            <div class="callout warn">
+              <div class="callout-title">🟡 V1 有了问题意识，但缺少量化与细节</div>
+              <p style="margin:0;">
+                “针对工业车间单晶炉诊断场景，我基于 FastAPI 搭了一套 AI 网关：为了防阻塞做了异步事件循环隔离和主备模型降级；为了省钱加了多模型路由和 Redis 语义缓存；为了防止 60 秒深度诊断超时，改成了 202 异步提交加断网续播。”
+              </p>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="sp2">
+            <div class="callout info">
+              <div class="callout-title">✅ V2 高分逐字参考稿（建议练到脱口而出）</div>
+              <p style="margin:0;line-height:1.85;">
+                “在《Solar-CZ AI Hub》光伏拉晶辅助中枢里，我负责把裸调大模型接口重构为一套可上线的分层 AI 网关，核心解决<strong>高可用、成本控制与长任务体验</strong>三件事：<br>
+                <strong>第一是稳定性底座</strong>：全链路用纯异步 <code>AsyncOpenAI</code> 加独立连接池做舱壁隔离，同步逻辑卸载到线程池；对 429/5xx 做指数退避并无缝切换备用模型，SSE 严格区分流前 HTTP 错和流中脱敏错误事件，绝不泄漏内部信息。<br>
+                <strong>第二是三级降本与防错</strong>：最外层做极轻量 QPS 防刷后，先走多租户语义缓存并叠加<strong>炉号硬实体守卫</strong>（命中直接返回不占大模型配额），彻底防止 <code>W1-A018</code> 和 <code>W2-B003</code> 串台；仅对缓存未命中的穿透请求执行租户 Redis 滑动窗口 TPM 限流，再做大小模型分流并把静态规则置顶锁定 Prompt 前缀缓存。<br>
+                <strong>第三是长任务与无状态压测</strong>：超过 30 秒的多炉诊断走防重提交 <code>202</code> 秒回，后台写入带编号的 Redis Streams，巡检员进电梯断网重连带 <code>Last-Event-ID</code> 一帧不丢。最后我用 Locust 按 5:2:1 车间剧本阶梯压测，把系统承压拐点从单进程几十并发一直调优推高，所有状态全落 Redis 支持多 Worker 平滑扩容。”
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 错题本防复发警报：3 个绝不再踩的经典旧坑</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          结合你前面在 <code>weak_points.md</code> 攻克的 3 条记录（WP-001 / WP-002 / WP-003），考前花 15 秒扫一遍警报线：
+        </p>
+        <div class="tier-card tier-pitfall">
+          <div class="tier-head">
+            <strong>警报 1（WP-001）：Decode 慢别再甩锅“显存容量不够”！</strong>
+            <span class="tier-pill pill-amber">模块一高频坑</span>
+          </div>
+          <p style="margin:0;">
+            容量不够直接报 OOM 崩溃；单个请求吐字慢（TPOT 高）的真正瓶颈是 <strong>HBM 显存带宽密集</strong>（每个 token 都要把整套权重重新搬一遍，算力在干等搬运），优化靠权重量化、KV Cache 压缩与 Continuous Batching 把单请求访存变成批量矩阵算。
+          </p>
+        </div>
+        <div class="tier-card tier-pitfall">
+          <div class="tier-head">
+            <strong>警报 2（WP-002）：事件循环阻塞不会报错，只会让 <code>/healthz</code> 排队饿死！</strong>
+            <span class="tier-pill pill-amber">Day 3 高频坑</span>
+          </div>
+          <p style="margin:0;">
+            协程里写同步 <code>time.sleep</code> / <code>requests.get</code> 不会抛异常，而是卡死整条事件循环导致其他请求与健康探针全在排队超时；同时记牢配置优先级：<strong>代码传参 &gt; 操作系统环境变量 &gt; <code>.env</code> 文件 &gt; 默认值</strong>。
+          </p>
+        </div>
+        <div class="tier-card tier-pitfall">
+          <div class="tier-head">
+            <strong>警报 3（WP-003）：流中报错千万不能再改 HTTP 状态码！</strong>
+            <span class="tier-pill pill-amber">Day 4 高频坑</span>
+          </div>
+          <p style="margin:0;">
+            <code>200 OK</code> 响应头在吐第一帧时就已经发出去了。流中途崩溃只能在 SSE 数据流里发出结构化、脱敏后的 <code>event: error</code>（附带 <code>trace_id</code>），严禁把 <code>str(e)</code> 直接抛给客户端。
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 岗位视角差异与模块二简历写法参考</h2>
+        <div class="prod-grid">
+          <div class="prod-card">
+            <span class="tier-pill pill-blue">资深 AI 应用工程师岗</span>
+            <h4>更爱深挖系统高可用与成本</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              重点拷打：事件循环防阻塞、主备模型舱壁隔离、Token 限流滑动窗口细节、前缀缓存+语义缓存降本账单、Locust 压测调优拐点。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-green">FDE（前哨部署工程师）岗</span>
+            <h4>更爱深挖现场交付与边界安全</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              重点拷打：弱网电梯断线续播、炉号跨车间防串台、强约束 JSON 兜底保证不乱触发工控动作、以及 10 年后端如何快速接管客户原有系统。
+            </p>
+          </div>
+        </div>
+
+        <div class="interview-quote">
+          <strong>📄 模块二简历量化 Bullet 参考模板（括号内务必填你亲手实测出的数据）：</strong>
+          <ul style="margin:8px 0 0;padding-left:20px;font-size:0.93rem;">
+            <li>主导基于 FastAPI + <code>AsyncOpenAI</code> 构建企业级 AI 网关，落地连接池舱壁隔离、仅 429/5xx 指数退避与主备自动降级，支撑 <code>[X]</code> 并发下 <code>/healthz</code> P95 稳定在 <code>[Y] ms</code> 以内且 0 泄漏。</li>
+            <li>设计“多租户 Redis 语义缓存（叠加炉号硬实体守卫）+ 大小模型路由 + Prompt 静态前缀置顶”三级降本链路，并对穿透请求实施租户 Redis 滑动窗口 TPM 限流，使高频 SOP 响应降至 <code>[X] ms</code>，综合 Token 成本降低 <code>[Y]%</code>。</li>
+            <li>攻克长耗时分析超时与现场弱网难题，设计 <code>Idempotency-Key</code> 防重 + <code>202</code> 异步任务 + Redis Streams <code>Last-Event-ID</code> 断网补帧协议，并通过 Locust 阶梯压测实现多 Worker 无状态横向扩容。</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">7</span> 模块二结业压轴综合自测（3 题）</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 线上主模型突然挂起超时，你在日志里发现备用模型请求也全部超时失败，最隐蔽的根因是什么？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. Pydantic 模型校验太慢</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 主备模型共用了同一个连接池（未做舱壁隔离），主模型把池中所有连接全占满卡死了</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. Redis Streams 没有设置 MAXLEN</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：共享同一个底层 <code>httpx.AsyncClient</code> 连接池会导致灾难耦合，必须按主/备客户端分别创建独立连接池实现舱壁隔离。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 为什么要求“严格区分 400 参数错与 429/5xx 异常，前者绝不重试”？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="true" type="button">A. 400 是请求本身参数或格式非法，重发一百遍依然失败，只会白白浪费重试时间与配额</button>
+            <button class="quiz-opt" data-correct="false" type="button">B. 因为 Python 的 try/except 捕获不了 400 错误</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 因为 400 错误代表网络断线</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：指数退避重试只针对瞬时故障（429 限流、500/502/503/504 上游抖动、连接超时），对客户端 4xx 确定性错误必须立即快速失败。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q3. 下周即将进入模块三 RAG（检索增强生成，先把企业文档查出来喂给大模型再回答），模块二打下的哪项底座可以直接无缝复用给 RAG？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. 只能复用 Python 的 print 语句</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 异步非阻塞网关、SSE 流式与断网续播、strict 结构化引用输出、Prompt 缓存与多租户隔离框架</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 模块二和模块三完全无关，需要推倒重写后端</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：模块二建好的 <code>Solar-CZ AI Hub</code> 就是后续所有 RAG、Text-to-SQL 和智能体的企业级“承重墙”，下周只需要往里面挂载文档解析与检索组件即可！
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./02_module2_architecture_atlas.html">← 上一篇：02 模块二全景图</a>
+        <a class="footer-btn" href="../../index.html">🎉 返回学习中心（准备冲刺模块二验收）</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const CARDS = [
+        {
+          id: "q1",
+          cat: "async",
+          catLabel: "异步与配置",
+          level: "高频必考",
+          q: "1. FastAPI 异步路由里误写了 requests.get 或 time.sleep 会发生什么？怎么修？",
+          hint: "想想单线程事件循环 + /healthz 探针表现。",
+          ans: "① 结论：不会直接报错，而是卡死整条单线程事件循环，导致并发请求和 /healthz 全部排队超时。② 修复：IO 用纯异步 httpx/AsyncOpenAI，确实无法改异步的同步库或轻 CPU 用 asyncio.to_thread 卸载到线程池。",
+          follow: "追问：那如果我把路由直接写成同步 def 而不是 async def 呢？→ FastAPI 会自动把它放进 AnyIO 默认线程池（默认 40 线程）跑，能避开卡死异步路由的事件循环，但并发超过 40 后后续同步路由请求会在线程池外排队等待，高并发长耗时 IO 吞吐远不如纯异步协程。",
+          pitfall: "误把“排队超时”答成“事件循环立刻抛异常崩溃”。"
+        },
+        {
+          id: "q2",
+          cat: "async",
+          catLabel: "异步与配置",
+          level: "工程规范",
+          q: "2. pydantic-settings 配置覆盖优先级是什么？生产密钥怎么防泄漏和防占位启动？",
+          hint: "WP-002 曾错过的 4 级顺序 + SecretStr。",
+          ans: "① 优先级：代码显式传参 > 操作系统环境变量 > .env 文件 > 字段默认值。② 安全防线：密钥字段类型用 SecretStr（防日志打印明文），并在 @model_validator 中对 prod 环境校验禁止占位密钥，启动即 Fail-fast 报错退出。",
+          follow: "追问：Docker 容器里改了环境变量，为什么还读到 .env 里的旧值？→ 除非代码里误调了 load_dotenv(override=True) 强行覆盖环境变量，否则系统环境变量永远覆盖 .env；若没误用，重点排查容器启动时是否未重建容器或变量名拼写有误。",
+          pitfall: "记反“系统环境变量”和“.env 文件”的优先级顺序。"
+        },
+        {
+          id: "q3",
+          cat: "stream",
+          catLabel: "流式与容错",
+          level: "高频必考",
+          q: "3. SSE 流式输出中途上游模型断了怎么处理？客户端直接关掉网页怎么防连接泄漏？",
+          hint: "区分流前与流中，以及 async with + CancelledError。",
+          ans: "① 异常边界：流开始前抛标准 HTTP 4xx/5xx；一旦开始吐出第一帧，HTTP 200 头已发出，中途报错只能在流里发送脱敏后的 event: error（附 trace_id）。② 防泄漏：必须用 async with 包裹上游流并在 finally 确保关闭；遇到 asyncio.CancelledError 清理完连接后必须放行 raise。",
+          follow: "追问：为什么 Nginx 反代环境下 SSE 总是等好几秒才一整块蹦出来？→ 默认开启了代理响应缓冲，必须在响应头加 X-Accel-Buffering: no 和 Cache-Control: no-cache。",
+          pitfall: "把 str(e) 原样吐给前端，暴露内部网关地址或堆栈。"
+        },
+        {
+          id: "q4",
+          cat: "stream",
+          catLabel: "流式与容错",
+          level: "高频必考",
+          q: "4. 指数退避重试为什么必须区分错误码？主备降级为什么要拆两个连接池？",
+          hint: "400 vs 429/5xx + 舱壁隔离。",
+          ans: "① 重试范围：只重试 429、5xx 和网络超时，绝不重试 400 参数错误（重发一百遍还是错），并加上随机抖动 Jitter 防齐步雪崩。② 舱壁隔离：主备模型必须各用独立 httpx.AsyncClient 连接池，防止主模型卡死占满整个连接池导致备用模型根本发不出去。",
+          follow: "追问：流式吐到第 50 个字时断了，能自动切备用模型重发吗？→ 不能无脑无缝重发前半截，否则前端屏幕会出现两段拼接错乱的回答；通常只有首包前失败才静默切备模型，吐字中途失败应发错误事件并引导重试。",
+          pitfall: "忽略 Jitter 随机抖动，导致几十个失败请求同时撞向恢复中的上游。"
+        },
+        {
+          id: "q5",
+          cat: "tools",
+          catLabel: "工具与结构化",
+          level: "手写考察",
+          q: "5. 为什么要淘汰“Prompt 嘴硬要求输出 JSON”，改用 strict 结构化输出？底层原理是什么？",
+          hint: "联系模块一自回归采样 + logits 置负无穷。",
+          ans: "① 靠提示词嘴硬依然可能输出 markdown 代码块包裹、漏字段或非法类型。② strict 模式在推理 Decode 阶段根据 Pydantic 编译出的 JSON Schema 状态机，把当前不合法 token 的原始打分（logits）直接置为负无穷（经 Softmax 后概率严格为 0），100% 保证合法 JSON。",
+          follow: "追问：如果遇到不支持 strict 约束解码的开源小模型怎么办？→ 降级为 json_object 模式 + Pydantic model_validate_json() 校验，把校验异常原文塞回消息让模型自修复重试 1～2 次，还不行则安全兜底。",
+          pitfall: "以为设 Temperature=0 就等于能 100% 保证合法 JSON。"
+        },
+        {
+          id: "q6",
+          cat: "tools",
+          catLabel: "工具与结构化",
+          level: "手写考察",
+          q: "6. 不依赖框架纯手写 Function Calling 循环，生产落地最关键的 3 个保护是什么？",
+          hint: "并发、熔断、参数校验。",
+          ans: "① 并发提速：当模型一次返回多个 tool_calls 时用 asyncio.gather(..., return_exceptions=True) 并发执行而不是串行等。② 死循环熔断：必须硬编码 max_iterations 上限（如 5 轮）。③ 防瞎编参数：执行本地函数前先过 Pydantic 参数校验，单个工具失败把可读错误信息回传给模型而不是崩掉整轮对话。",
+          follow: "追问：回传 role=tool 消息时漏掉 tool_call_id 会怎样？→ 接口直接报 400 协议错误，因为每条工具结果必须精确对应模型发出的 tool_call_id。",
+          pitfall: "忘记 return_exceptions=True 导致一个工具超时拖垮同批另外三个工具。"
+        },
+        {
+          id: "q7",
+          cat: "gateway",
+          catLabel: "降本与限流",
+          level: "高频必考",
+          q: "7. Prompt Caching 为什么有时候命中率突然掉到 0%？System Prompt 怎么设计最省钱？",
+          hint: "前缀哈希对动态变量的绝对洁癖。",
+          ans: "① 机制：前缀缓存从第一行第 1 个 Token 开始按块哈希匹配，任何一处前缀改动都会导致后续全部失效。② 设计：静态角色规则、安全红线和工具定义放最顶部锁定；动态的用户问题、实时检索上下文放尾部并用 XML 标签隔离，绝不在开头拼当前时间戳。",
+          follow: "追问：普通对话模型和推理模型在 Prompt 写法上有什么关键差异？→ 推理模型本身会自己展开长思维链，Prompt 应简洁直给目标与约束，去掉繁琐的“请一步一步思考”啰嗦指令以免干扰其内部推理。",
+          pitfall: "为了日志方便在 System Prompt 第一行加请求时间或随机 trace_id。"
+        },
+        {
+          id: "q8",
+          cat: "gateway",
+          catLabel: "降本与限流",
+          level: "企业必考",
+          q: "8. 为什么 AI 网关不能只做传统 QPS 限流，而要做 Token 级滑动窗口限流？",
+          hint: "1 个 2000 字长上下文请求的成本可能是闲聊的 100 倍。",
+          ans: "① 原因：不同 AI 请求成本悬殊极大，1 次长诊断消耗几万 Token，10 次 QPS 一样的请求花费可能差百倍。② 实现：在 Redis 用滑动窗口按“预估输入 Token + 实际消耗修正”扣减租户 TPM 配额，命中语义缓存不扣费，超限返回 429 与 Retry-After。",
+          follow: "追问：在发出请求前还没调模型，不知道输出会有多少 Token 怎么预扣？→ 先用固定估算（如输入字符数估算 + max_tokens 上限一半）做乐观预扣，等流式结束拿到真实 usage.total_tokens 后再多退少补。",
+          pitfall: "只靠固定 1 分钟自然分界计数，导致 59 秒和 01 秒交界处出现双倍突发流量。"
+        },
+        {
+          id: "q9",
+          cat: "gateway",
+          catLabel: "降本与限流",
+          level: "高亮亮点",
+          q: "9. 落地 Redis 语义缓存时，调高相似度阈值到 0.95 就足够安全了吗？怎么防串台？",
+          hint: "想想单晶炉号 W1-A018 与 W2-B003，以及多租户隔离。",
+          ans: "① 不够！向量模型对几个字母编号的差异极其迟钝，“W1-A018 报警”和“W2-B003 报警”相似度常超 0.96，直接复用就是严重线上误诊事故。② 三重防线：Key 前缀强制按 tenant_id 隔离 + 提取炉号/单号做硬实体一致性核对 + 高时效实时查询类问题直接绕过缓存。",
+          follow: "追问：语义缓存用全量扫描还是 Redis 向量索引？→ 生产级必须用 Redis 向量索引（HNSW）并带租户 Tag 前置过滤，不能把几万条向量拉回 Python 内存算余弦相似度。",
+          pitfall: "以为把阈值拉到 0.98 就能自然区分不同编号。"
+        },
+        {
+          id: "q10",
+          cat: "jobs",
+          catLabel: "长任务与压测",
+          level: "架构必考",
+          q: "10. 耗时 1 分钟的深度诊断怎么防网关 60s 超时与用户手抖重复提交？",
+          hint: "202 Accepted + Idempotency-Key + Redis 状态仓库。",
+          ans: "① 接口拆解：POST 提交带上前端生成的 Idempotency-Key 防重头，后端查重后若为新单先在 Redis 落状态为 queued、起强引用后台任务，20ms 内返回 202 + job_id。② 状态推进：后台按阶段写状态和进度百分比，并把最终结果和任务元信息全部设好 TTL 过期时间。",
+          follow: "追问：为什么不能直接用 FastAPI 自带的 BackgroundTasks 加内存字典做 60 秒长任务？→ 多进程 Worker 下别的进程查不到字典，服务重启或发版全部任务状态蒸发丢失。",
+          pitfall: "在写进 Redis 之前就先返回 202 或忘记留存 Task 强引用被 GC 意外回收。"
+        },
+        {
+          id: "q11",
+          cat: "jobs",
+          catLabel: "长任务与压测",
+          level: "高亮亮点",
+          q: "11. 移动设备进电梯断网 5 秒重连，SSE 怎么做到一帧进度都不丢？为什么不用 Pub/Sub？",
+          hint: "广播电台 vs 带编号录音带（Redis Streams + Last-Event-ID）。",
+          ans: "① Pub/Sub 是即时广播，断网期间发出的帧直接永久丢失。② 用 Redis Streams 每帧自动生成递增 ID 并通过 SSE id: 行发给浏览器/客户端；重连时自动或手动带上 Last-Event-ID 请求头，后端用 XREAD 从该 ID 之后无缝补帧再接着阻塞等新帧。",
+          follow: "追问：前端断网重连如果跟后台写第 N 帧撞在同一毫秒，会漏掉或重复吗？→ 同一毫秒内 Redis 会自动递增序号后缀（如 -0、-1），且后端全程用单一 cursor 连续 XREAD（先读 Last-Event-ID 之后已存在历史 → 再紧接着上一条实际读到的最后 ID 阻塞等待，不混用 Pub/Sub），因此严丝合缝不漏不重。",
+          pitfall: "给 Redis Streams XADD 写入时忘了加 MAXLEN ~ 限制长度和 EXPIRE 过期，导致内存泄露。"
+        },
+        {
+          id: "q12",
+          cat: "jobs",
+          catLabel: "长任务与压测",
+          level: "压测调优",
+          q: "12. 怎么压测你的 AI 网关并找出瓶颈？开多进程扩容有什么必须守住的红线？",
+          hint: "Locust 多角色阶梯压测 + TTFT + /healthz + 无状态。",
+          ans: "① 压测法：不用真实付费 Key 猛压，先用可控延迟 Mock 上游，在 Locust 用 @task 权重模拟车间多角色阶梯爬坡，通过 stream=True 手动打点 SSE_TTFT 并挂独立 /healthz 探针。② 调优：抓出同步阻塞卸载、扩 httpx 连接池、开语义缓存。③ 红线：开 uvicorn --workers 4 扩容前，限流与长任务状态必须 100% 落进 Redis 保持无状态。",
+          follow: "追问：压测报出 3% 的 429 和 0% 的 500，算不算失败？→ 不算失败，反而是健康受控的证明——说明限流器成功在峰值拦住了超额请求，保住了核心系统 0 崩溃。",
+          pitfall: "直接用默认 Locust 统计整段流耗时，把 0.4s 看到首字的流误报成超时接口。"
+        }
+      ];
+
+      const STORAGE_KEY = "solar_m2_flashcards_mastered";
+      let mastered = {};
+      try {
+        const raw = window.localStorage ? window.localStorage.getItem(STORAGE_KEY) : null;
+        if (raw) mastered = JSON.parse(raw) || {};
+      } catch (_e) {
+        mastered = {};
+      }
+
+      function saveMastered() {
+        try {
+          if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(mastered));
+        } catch (_e) {}
+      }
+
+      const listEl = document.getElementById("fc-list");
+      const badgeEl = document.getElementById("fc-progress-badge");
+      const barEl = document.getElementById("fc-progress-bar");
+      const filterBtns = Array.from(document.querySelectorAll(".fc-chip"));
+      const expandAllBtn = document.getElementById("fc-expand-all");
+      const collapseAllBtn = document.getElementById("fc-collapse-all");
+      const resetBtn = document.getElementById("fc-reset-master");
+
+      let currentCat = "all";
+      const openedIds = new Set();
+
+      function updateProgress() {
+        const done = CARDS.filter((c) => Boolean(mastered[c.id])).length;
+        const pct = Math.round((done / CARDS.length) * 100);
+        badgeEl.textContent = "已攻克 " + done + " / " + CARDS.length + " 题（" + pct + "%）";
+        badgeEl.className = done === CARDS.length ? "tier-pill pill-green" : "tier-pill pill-blue";
+        barEl.style.width = pct + "%";
+      }
+
+      function renderCards() {
+        listEl.innerHTML = "";
+        const visible = currentCat === "all" ? CARDS : CARDS.filter((c) => c.cat === currentCat);
+        visible.forEach((c) => {
+          const isMastered = Boolean(mastered[c.id]);
+          const isOpen = openedIds.has(c.id);
+          const card = document.createElement("div");
+          card.className = "fc-card" + (isMastered ? " is-mastered" : "");
+          card.setAttribute("data-card-id", c.id);
+
+          card.innerHTML =
+            '<div class="fc-head">' +
+              '<div class="fc-q">' + c.q + '</div>' +
+              '<span class="tier-pill ' + (isMastered ? "pill-green" : "pill-blue") + '">' +
+                (isMastered ? "✅ 已攻克" : c.catLabel + " · " + c.level) +
+              '</span>' +
+            '</div>' +
+            '<div class="fc-meta">💡 自检线索：' + c.hint + '</div>' +
+            '<div class="fc-actions">' +
+              '<button class="btn fc-toggle-btn" type="button">' + (isOpen ? "收起参考答法 ▴" : "查看高分 4 步答法 ▾") + '</button>' +
+              '<button class="btn ' + (isMastered ? "btn-success" : "") + ' fc-master-btn" type="button">' +
+                (isMastered ? "✅ 已掌握（点击取消）" : "⬜ 标记已掌握") +
+              '</button>' +
+            '</div>' +
+            '<div class="fc-answer' + (isOpen ? " show" : "") + '">' +
+              '<div class="fc-box"><strong>🎯 高分 4 步答法：</strong><br>' + c.ans + '</div>' +
+              '<div class="fc-grid-3">' +
+                '<div class="fc-box warn"><strong>🔥 面试官第 2 枪连环追问：</strong><br>' + c.follow + '</div>' +
+                '<div class="fc-box bad"><strong>⚠️ 常见扣分坑：</strong><br>' + c.pitfall + '</div>' +
+              '</div>' +
+            '</div>';
+
+          card.querySelector(".fc-toggle-btn").addEventListener("click", () => {
+            if (openedIds.has(c.id)) openedIds.delete(c.id);
+            else openedIds.add(c.id);
+            renderCards();
+          });
+
+          card.querySelector(".fc-master-btn").addEventListener("click", () => {
+            mastered[c.id] = !mastered[c.id];
+            saveMastered();
+            updateProgress();
+            renderCards();
+          });
+
+          listEl.appendChild(card);
+        });
+      }
+
+      filterBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          currentCat = btn.getAttribute("data-cat") || "all";
+          filterBtns.forEach((b) => b.classList.toggle("active", b === btn));
+          renderCards();
+        });
+      });
+
+      expandAllBtn.addEventListener("click", () => {
+        CARDS.forEach((c) => openedIds.add(c.id));
+        renderCards();
+      });
+
+      collapseAllBtn.addEventListener("click", () => {
+        openedIds.clear();
+        renderCards();
+      });
+
+      resetBtn.addEventListener("click", () => {
+        mastered = {};
+        openedIds.clear();
+        saveMastered();
+        updateProgress();
+        renderCards();
+      });
+
+      updateProgress();
+      renderCards();
+    })();
+  </script>
+</body>
+</html>

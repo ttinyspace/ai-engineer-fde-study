@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>01｜用异步长任务模式，解决 60 秒深度诊断超时与重复提交问题</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="./00_overview.html">00 导学</a>
+        <a class="nav-pill active" href="./01_async_long_task_redis.html">01 异步长任务</a>
+        <a class="nav-pill" href="./02_sse_reconnect_last_event_id.html">02 断网续播</a>
+        <a class="nav-pill" href="./03_module2_loadtest_and_review.html">03 压测与体检</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">Day 11 · 目标 1（50 分）</span>
+        </div>
+        <h1>用异步长任务模式，解决 60 秒深度诊断超时与重复提交问题</h1>
+        <p class="hero-lead">
+          当 AI 需要花一分钟整合几十台单晶炉数据再做深度分析时，让网页一直死等结果肯定行不通。今天我们学习如何把“提交请求”和“后台推理”拆成两条线，做到点下提交 20 毫秒就有响应、手抖连点不重复扣费、刷新页面进度不丢失。
+        </p>
+        <div class="meta-row">
+          <span>📁 本篇落地文件：<code>stage2_code/src/solar_cz_ai/gateway/job_store.py</code> + <code>api/jobs.py</code></span>
+          <span>🧪 离线可测：支持 Redis 与纯内存两种运行方式</span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 为什么 60 秒的深度诊断，沿用老办法总会报错？</h2>
+        <p>
+          一车间主任在交班前点了一键生成 <strong>《W1 车间 20 台炉台 12 小时异常联合诊断报告》</strong>。后台要连续调好几轮数据工具、查工艺文档，再让大模型汇总根因，整套跑下来需要 <strong>55～90 秒</strong>。
+        </p>
+        <div class="compare-grid">
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 沿用普通同步 POST 接口会怎样</div>
+            <ul>
+              <li><strong>撞上网关 60 秒硬超时</strong>：前端发出 POST 请求后只能一直挂着干等，Nginx 代理默认 60 秒没收到完整响应就直接掐断，返回 <code>504 超时报错</code>。</li>
+              <li><strong>主任手抖点两次 = 烧双倍大模型钱</strong>：页面转圈太久，主任以为没点上又点了一次提交，后台同时跑起两份 90 秒深度推理，Token 费用翻倍。</li>
+              <li><strong>不小心刷新网页全归零</strong>：就算已经算到第 50 秒、报告马上要出来了，只要手滑刷新一下网页，刚才的推理结果就永远找不回来了。</li>
+            </ul>
+          </div>
+          <div class="compare-box good">
+            <div class="compare-title">✅ 改造成异步长任务后，看到的真实效果</div>
+            <ul>
+              <li><strong>20 毫秒拿到一张“任务凭据”</strong>：前端点提交后不用干等结果，后端接单后 20 毫秒内就返回一个唯一的任务编号，页面马上跳到进度界面，彻底告别 60 秒超时。</li>
+              <li><strong>手抖连点 5 次也只跑 1 个任务</strong>：前端在提交时顺带生成一个随机防重凭证，后端凭这个凭证认出“刚才已经接过这一单了”，直接把原先的任务编号还回去，绝不重复扣费。</li>
+              <li><strong>后台稳跑、前端随时查进度</strong>：后台在单独的协程里慢慢算，一边算一边把最新百分比和阶段消息写进公共仓库；前端拿着任务编号每隔一秒问一次进度（或收实时推送），就算关掉网页再打开也能接着看。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">2</span> 先看全局：传统一条线 vs 异步长任务两条线（含分支流程）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          先不要急着背新名词。我们先站在高处对比“老办法”和“新办法”在结构上到底差在哪，再顺着带 <strong>是 / 否</strong> 分支的流程图把前后端怎么配合走一遍。
+        </p>
+
+        <h3>2.1 全局结构对比：从“死等一条线”变成“接单 + 仓库 + 后台干活”</h3>
+        <div class="svg-wrap" style="margin-bottom:18px;">
+          <svg viewBox="0 0 860 235" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arr-cmp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+              </marker>
+            </defs>
+            <!-- 上半：传统模式 -->
+            <rect x="10" y="8" width="840" height="72" rx="10" fill="rgba(220,38,38,0.06)" stroke="#fca5a5"/>
+            <text x="26" y="30" font-size="13" font-weight="700" fill="#dc2626">老办法（传统同步一条线）：前端一直挂着连接等后台算完</text>
+            <rect x="26" y="40" width="130" height="30" rx="6" fill="#fff" stroke="#cbd5e1"/>
+            <text x="91" y="59" text-anchor="middle" font-size="12" fill="#1e293b">1. 前端发 POST</text>
+            <line x1="158" y1="55" x2="265" y2="55" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-cmp)"/>
+            <text x="211" y="49" text-anchor="middle" font-size="11" fill="#dc2626">死等 60~90 秒</text>
+            <rect x="268" y="40" width="210" height="30" rx="6" fill="#fff" stroke="#cbd5e1"/>
+            <text x="373" y="59" text-anchor="middle" font-size="12" fill="#1e293b">2. 后端算工具 + 调大模型</text>
+            <line x1="480" y1="55" x2="585" y2="55" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-cmp)"/>
+            <rect x="588" y="40" width="244" height="30" rx="6" fill="#fef2f2" stroke="#f87171"/>
+            <text x="710" y="59" text-anchor="middle" font-size="12" font-weight="700" fill="#dc2626">第 60 秒撞网关超时 504 报错！</text>
+
+            <!-- 下半：异步长任务模式 -->
+            <rect x="10" y="94" width="840" height="132" rx="10" fill="rgba(5,150,105,0.06)" stroke="#6ee7b7"/>
+            <text x="26" y="116" font-size="13" font-weight="700" fill="#059669">新办法（异步长任务模式）：拆成“前台快接单 + 共享仓库 + 后台慢干活”，前端分两步配合</text>
+            <rect x="26" y="132" width="150" height="76" rx="8" fill="#fff" stroke="#10b981"/>
+            <text x="101" y="156" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">前端网页/平板</text>
+            <text x="101" y="176" text-anchor="middle" font-size="11" fill="#475569">① 提交拿任务编号</text>
+            <text x="101" y="194" text-anchor="middle" font-size="11" fill="#475569">② 凭编号查进度/取消</text>
+
+            <line x1="178" y1="154" x2="246" y2="154" stroke="#059669" stroke-width="2" marker-end="url(#arr-cmp)"/>
+            <text x="212" y="147" text-anchor="middle" font-size="10.5" fill="#059669">20ms返回</text>
+
+            <rect x="248" y="128" width="175" height="48" rx="8" fill="#eef2ff" stroke="#6366f1"/>
+            <text x="335" y="149" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">前台接单口 (FastAPI)</text>
+            <text x="335" y="166" text-anchor="middle" font-size="11" fill="#4338ca">防重校验 + 建档发编号</text>
+
+            <line x1="425" y1="152" x2="486" y2="152" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr-cmp)"/>
+            <rect x="488" y="128" width="170" height="84" rx="8" fill="#fffbeb" stroke="#d97706"/>
+            <text x="573" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="#78350f">共享进度仓库 (Redis)</text>
+            <text x="573" y="172" text-anchor="middle" font-size="11" fill="#92400e">存最新状态卡片</text>
+            <text x="573" y="191" text-anchor="middle" font-size="11" fill="#92400e">存每一步过程消息</text>
+
+            <line x1="660" y1="170" x2="704" y2="170" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-cmp)"/>
+            <rect x="706" y="128" width="130" height="84" rx="8" fill="#f0f9ff" stroke="#0284c7"/>
+            <text x="771" y="154" text-anchor="middle" font-size="12" font-weight="700" fill="#0c4a6e">后台干活引擎</text>
+            <text x="771" y="174" text-anchor="middle" font-size="11" fill="#0369a1">跑工具 + 大模型</text>
+            <text x="771" y="193" text-anchor="middle" font-size="11" fill="#0369a1">写进度/查取消</text>
+
+            <line x1="486" y1="194" x2="178" y2="194" stroke="#059669" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-cmp)"/>
+            <text x="332" y="210" text-anchor="middle" font-size="10.5" fill="#047857">前端凭编号轮询查询或收实时进度</text>
+          </svg>
+        </div>
+
+        <h3>2.2 带清晰“是 / 否”分支的端到端完整流程</h3>
+        <p style="margin-top:0;color:var(--muted);">
+          点击图上的任意节点（或用“上一步 / 下一步 / 自动演练”按钮），看每一步怎么判断分支、前后端如何配合：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 异步长任务全流程交互图（含防重与取消分支）</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tier-pill pill-blue" data-flow-counter>第 1 / 7 步</span>
+              <button class="btn" data-flow-prev type="button">← 上一步</button>
+              <button class="btn" data-flow-next type="button">下一步 →</button>
+              <button class="btn btn-primary" data-flow-play type="button">▶ 自动演练</button>
+            </div>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 880 325" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-f" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <!-- 主线与分支连线 -->
+                <line x1="150" y1="68" x2="195" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-f)"/>
+                <!-- 判断1 是 -> 右 -->
+                <line x1="345" y1="68" x2="415" y2="68" stroke="#d97706" stroke-width="2" marker-end="url(#arr-f)"/>
+                <text x="378" y="60" text-anchor="middle" font-size="11" font-weight="700" fill="#d97706">是 (重发)</text>
+                <!-- 判断1 否 -> 下 -->
+                <line x1="270" y1="112" x2="270" y2="152" stroke="#059669" stroke-width="2" marker-end="url(#arr-f)"/>
+                <text x="296" y="136" font-size="11" font-weight="700" fill="#059669">否 (新单)</text>
+
+                <line x1="358" y1="190" x2="415" y2="190" stroke="#64748b" stroke-width="2" marker-end="url(#arr-f)"/>
+                <line x1="565" y1="190" x2="615" y2="190" stroke="#64748b" stroke-width="2" marker-end="url(#arr-f)"/>
+                <!-- 判断2 否 -> 右下 -->
+                <line x1="690" y1="234" x2="690" y2="262" stroke="#059669" stroke-width="2" marker-end="url(#arr-f)"/>
+                <text x="724" y="252" font-size="11" font-weight="700" fill="#059669">否 (继续)</text>
+                <!-- 判断2 是 -> 左下 -->
+                <line x1="615" y1="190" x2="565" y2="282" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-f)"/>
+                <text x="580" y="266" font-size="11" font-weight="700" fill="#dc2626">是 (点取消)</text>
+
+                <!-- 1. 入口 -->
+                <g class="svg-node" data-step="f1">
+                  <rect x="18" y="34" width="132" height="68" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="84" y="62" text-anchor="middle" font-size="12.5" font-weight="700" fill="#312e81">1. 前端带防重凭证</text>
+                  <text x="84" y="82" text-anchor="middle" font-size="11" fill="#4338ca">发起诊断请求</text>
+                </g>
+
+                <!-- 2. 判断1 菱形 -->
+                <g class="svg-node" data-step="f2">
+                  <polygon points="270,24 346,68 270,112 194,68" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="270" y="64" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">凭证之前</text>
+                  <text x="270" y="80" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">收过吗？</text>
+                </g>
+
+                <!-- 3. 是：返回旧单 -->
+                <g class="svg-node" data-step="f3">
+                  <rect x="418" y="36" width="190" height="64" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="513" y="63" text-anchor="middle" font-size="12.5" font-weight="700" fill="#78350f">3. 直接返回旧任务编号</text>
+                  <text x="513" y="82" text-anchor="middle" font-size="11" fill="#92400e">绝不再启动第二个任务</text>
+                </g>
+
+                <!-- 4. 否：入库并20ms返回 -->
+                <g class="svg-node" data-step="f4">
+                  <rect x="182" y="154" width="176" height="72" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="270" y="182" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">4. 先记“排队中”再派活</text>
+                  <text x="270" y="202" text-anchor="middle" font-size="11" fill="#047857">20ms 返回“已接单+编号”</text>
+                </g>
+
+                <!-- 5. 后台干活 -->
+                <g class="svg-node" data-step="f5">
+                  <rect x="418" y="154" width="148" height="72" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="492" y="182" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0c4a6e">5. 后台运行推理</text>
+                  <text x="492" y="202" text-anchor="middle" font-size="11" fill="#0369a1">更新进度进仓库</text>
+                </g>
+
+                <!-- 6. 判断2：是否被取消 -->
+                <g class="svg-node" data-step="f6">
+                  <polygon points="690,146 766,190 690,234 614,190" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="690" y="186" text-anchor="middle" font-size="11.5" font-weight="700" fill="#7f1d1d">用户点</text>
+                  <text x="690" y="202" text-anchor="middle" font-size="11.5" font-weight="700" fill="#7f1d1d">取消了吗？</text>
+                </g>
+
+                <!-- 取消分支节点 -->
+                <rect x="380" y="264" width="184" height="48" rx="8" fill="#fef2f2" stroke="#f87171"/>
+                <text x="472" y="292" text-anchor="middle" font-size="12" font-weight="700" fill="#991b1b">停机并记为“已取消”</text>
+
+                <!-- 7. 正常完成 & 前端查询 -->
+                <g class="svg-node" data-step="f7">
+                  <rect x="598" y="264" width="232" height="48" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="714" y="286" text-anchor="middle" font-size="12" font-weight="700" fill="#064e3b">7. 存最终报告并记“已完成”</text>
+                  <text x="714" y="303" text-anchor="middle" font-size="10.5" fill="#047857">前端凭编号取回结果 + 设自动过期</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="lab-inspector">
+              <div data-step-detail="f1">
+                <strong>[第 1 步 · 前端发起请求]</strong> 用户点“生成深度诊断报告”时，前端先生成一串随机字符串当成这次操作的防重凭证，连同要查的炉台编号发给后端：<br>
+                POST /v1/jobs/diagnose | 防重凭证头: "idem-w1-9a8b" | Body: {"furnaces": ["W1-A018", "W1-A019"]}
+              </div>
+              <div data-step-detail="f2" style="display:none;">
+                <strong>[第 2 步 · 判断分支：这个凭证之前收过吗？]</strong><br>
+                • 如果走 <strong>“是（手抖重发）”</strong>：说明用户连点了多次，或者刚才弱网自动重试了；<br>
+                • 如果走 <strong>“否（全新请求）”</strong>：说明是一笔全新下单，准备分配编号并入库。
+              </div>
+              <div data-step-detail="f3" style="display:none;">
+                <strong>[第 3 步 · 分支“是”：拦截重复扣费]</strong><br>
+                后端从公共仓库查出这个防重凭证之前绑定的任务编号（例如 <code>job_01J8XYZ</code>），直接把它原路返给前端，不会再启动新的推理任务，稳稳省下多余的大模型开销。
+              </div>
+              <div data-step-detail="f4" style="display:none;">
+                <strong>[第 4 步 · 分支“否”：先记账、再派活、20ms 秒回]</strong><br>
+                后端生成新编号 <code>job_01J8XYZ</code>，<strong>先</strong>把初始状态“排队中”存进公共仓库，然后把耗时推理丢给后台异步执行，主接口立刻把编号返给前端（告诉前端“已收单，请凭这个编号去查进度”）。
+              </div>
+              <div data-step-detail="f5" style="display:none;">
+                <strong>[第 5 步 · 后台异步干活 &amp; 前端配合]</strong><br>
+                • <strong>后台</strong>：把状态改为“运行中”，每查完工具或跑完一步就把百分比（25% → 60% → 90%）和过程消息写进公共仓库；<br>
+                • <strong>前端</strong>：拿到编号后，每隔 1 秒调查询接口看最新状态，或者直接连实时事件流等待进度条涨满。
+              </div>
+              <div data-step-detail="f6" style="display:none;">
+                <strong>[第 6 步 · 判断分支：用户中途点“取消”了吗？]</strong><br>
+                • <strong>是</strong>：如果用户在第 20 秒点取消，前台在仓库里标上“请求取消”；后台在每一步开始前瞄一眼这个标记，看到后就体面停机并记为“已取消”，不再往后调大模型；<br>
+                • <strong>否</strong>：继续完成剩余步骤直到生成报告。
+              </div>
+              <div data-step-detail="f7" style="display:none;">
+                <strong>[第 7 步 · 终态落盘与自动清理]</strong><br>
+                把最终诊断报告写进仓库、状态标为“已完成”后锁定不再改动，同时统一加上 24 小时自动过期时间，防止几十万个历史任务把仓库内存撑满。
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 顺着流程里的 4 个疑问，正式认识今天的 4 个核心知识点</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          看懂了上面整套流转，你一定会冒出 4 个技术疑问。现在我们一个个把它对应的正式技术名字和底层原理拆开：
+        </p>
+        <div class="concept-grid">
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 1：连点两下并发同时打进来，先查一下再写入防重凭证行不行？</div>
+            <div class="concept-title">📘 知识点 1：幂等键（Idempotency-Key）+ Redis <code>SET NX EX</code> 原子占坑</div>
+            <p>
+              高并发下“先查 <code>GET</code> 发现没有，再 <code>SET</code>”中间有时间缝隙，两个几乎同时到达的请求会双双通过检查！标准做法是客户端在请求头传 <code>Idempotency-Key</code>，后端用 Redis 单条原子指令 <code>SET key job_id NX EX 300</code>（仅当不存在时才写入，并设 300 秒过期）。谁抢到算谁，抢不到的立刻去读旧 <code>job_id</code> 原路返回。<em>(注意 key 必须拼上 <code>tenant_id</code> 防跨车间撞车)</em>
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 2：20 毫秒就返给前端时结果还没算完，继续返回 200 OK 合适吗？</div>
+            <div class="concept-title">📘 知识点 2：HTTP <code>202 Accepted</code> 受理状态码</div>
+            <p>
+              <code>200 OK</code> 表示“请求已经全部办完并拿到最终结果”。长任务才刚入队，行业标准状态码是 <strong><code>202 Accepted</code>（请求已被受理，正在后台处理）</strong>，响应体返回 <code>{"job_id": "...", "status": "QUEUED"}</code>，并在响应头里给出查询路径（如 <code>Location: /v1/jobs/job_01J</code>）。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 3：为什么公共仓库（Redis）里要同时存两种结构，不能只存一个吗？</div>
+            <div class="concept-title">📘 知识点 3：Redis Hash（最新全貌）+ Stream（有序流水）双写配合</div>
+            <p>
+              <strong>Hash（<code>solar:job:meta:{id}</code>）</strong>像一张“任务详情卡”，存状态、进度百分比、取消标记和最终报告——网页刷新时 1 毫秒直接读完整张卡；<strong>Stream（<code>solar:job:stream:{id}</code>）</strong>像带递增编号的“过程录音带”，按顺序记录每一步推进事件，专门用来支持第 02 篇要学的断网续播！记得写入 Stream 时加 <code>MAXLEN ~ 500</code> 和 <code>EXPIRE</code> 防撑爆内存。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 4：任务刚被用户取消，后台晚一步才跑完模型，把状态改回“已完成”怎么办？</div>
+            <div class="concept-title">📘 知识点 4：任务 5 态状态机与“终态不可逆”白名单</div>
+            <p>
+              任务只有 5 个状态：<code>QUEUED</code>（排队中）、<code>RUNNING</code>（运行中），以及三个<strong>终态</strong>：<code>SUCCEEDED</code>（成功）、<code>FAILED</code>（失败）、<code>CANCELLED</code>（已取消）。代码里用一张允许转移白名单表做守卫——<strong>一旦进入三个终态之一，白名单为空集合，任何代码都不允许把它再改回其他状态</strong>。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 动手玩一遍：任务状态机与幂等防重模拟器</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          上面这 4 个知识点合在一起是什么手感？用下面的模拟器亲手按一遍“提交 → 手抖连点 → 推进 → 非法改写拦截”：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🧪 任务 5 态生命周期与防重沙盒</span>
+            <span class="tier-pill pill-amber" id="sm-badge">当前状态：未创建</span>
+          </div>
+          <div class="lab-controls">
+            <button class="btn btn-primary" id="sm-submit" type="button">1. 提交任务 (Key=K1)</button>
+            <button class="btn" id="sm-dup" type="button">2. 手抖连点提交 (同 Key=K1)</button>
+            <button class="btn btn-success" id="sm-run" type="button" disabled>3. 推进到 RUNNING → SUCCEEDED</button>
+            <button class="btn btn-danger" id="sm-cancel" type="button" disabled>4. 请求取消任务</button>
+            <button class="btn" id="sm-illegal" type="button" disabled>5. 尝试把终态改回 RUNNING</button>
+            <button class="btn" id="sm-reset" type="button">↺ 重置</button>
+          </div>
+          <div class="lab-stage">
+            <div class="state-track" id="sm-states">
+              <span style="font-size:0.82rem;color:var(--muted);">状态灯：</span>
+              <span class="state-lamp" data-st="QUEUED">QUEUED 排队</span>
+              <span>→</span>
+              <span class="state-lamp" data-st="RUNNING">RUNNING 运行</span>
+              <span>→</span>
+              <span class="state-lamp" data-st="SUCCEEDED">SUCCEEDED 完成</span>
+              <span class="state-lamp" data-st="FAILED">FAILED 失败</span>
+              <span class="state-lamp" data-st="CANCELLED">CANCELLED 取消</span>
+            </div>
+            <div class="lab-inspector" id="sm-log">点击上方第 1 步按钮开始体验状态流转...</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 写代码落盘：从 15 行内存原型演进到生产级 Redis 任务中心</h2>
+
+        <div class="callout info">
+          <div class="callout-title">🔄 温故小卡片：复用 Day 9/10 的 Protocol 双轨模式</div>
+          <p style="margin:0;">
+            在 Day 9 限流器与 Day 10 语义缓存中，我们都先用 <code>typing.Protocol</code> 定义接口契约，这样就能同时写一套<strong>纯内存版（没开 Docker 也能 100% 跑通 pytest）</strong>和一套<strong>Redis 生产版</strong>。今天任务存储中心依然延续这个好习惯。
+          </p>
+        </div>
+
+        <div class="stepper" data-stepper>
+          <div class="stepper-tabs">
+            <button class="step-btn active" type="button" data-step-target="v0">V0 · 15 行内存最小原型</button>
+            <button class="step-btn" type="button" data-step-target="v1">V1 · 状态机白名单 + 防 GC</button>
+            <button class="step-btn" type="button" data-step-target="v2">V2 · 生产级 Redis 完整双写</button>
+          </div>
+
+          <div class="step-panel active" data-step-panel="v0">
+            <p style="margin-top:0;">先用最简单的 FastAPI <code>BackgroundTasks</code> 和全局字典跑通“返回 202、后台改结果”的最小骨架：</p>
+            <div class="code-wrap">
+              <div class="code-head"><span>V0 · api/jobs_v0.py（仅用于看清核心逻辑）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python">from uuid import uuid4
+from fastapi import APIRouter, BackgroundTasks
+
+router = APIRouter()
+JOBS: dict[str, dict] = {}  # 暂存在单进程内存字典里
+
+async def _run_diagnose(job_id: str, prompt: str) -&gt; None:
+    JOBS[job_id]["status"] = "RUNNING"
+    # 模拟 60 秒慢推理过程...
+    JOBS[job_id]["status"] = "SUCCEEDED"
+    JOBS[job_id]["result"] = f"诊断完成: {prompt}"
+
+@router.post("/v1/jobs/diagnose", status_code=202)
+async def submit_job(prompt: str, bg: BackgroundTasks) -&gt; dict:
+    job_id = f"job_{uuid4().hex[:10]}"
+    JOBS[job_id] = {"status": "QUEUED", "result": None}
+    bg.add_task(_run_diagnose, job_id, prompt)  # HTTP 响应发出后在后台继续执行
+    return {"job_id": job_id, "status": "QUEUED"}</code></pre>
+            </div>
+            <div class="callout pain">
+              <div class="callout-title">💥 拿 V0 上线会立刻撞上 4 个漏洞</div>
+              <ol style="margin:6px 0 0;padding-left:18px;">
+                <li><strong>多进程内存孤岛</strong>：Uvicorn 开多个 Worker 时，提交落在 1 号进程、查询落在 2 号进程，当场 <code>404</code>。</li>
+                <li><strong>连点两下烧双倍钱</strong>：没有幂等键保护，每次手抖都新开一份任务。</li>
+                <li><strong>状态乱跳没拦住</strong>：取消后如果后台晚一步跑完，直接把状态覆写成 <code>SUCCEEDED</code>。</li>
+                <li><strong>进程重启任务蒸发</strong>：内存里的进度一重启全丢，也没法推给实时流。</li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="v1">
+            <div class="syntax-tip">
+              🐍 <strong>引入两个新写法（2 句话大白话拆解）</strong>：<br>
+              1. <code>class JobStatus(StrEnum):</code>（Python 3.11+）：让枚举天生就是普通字符串，存 Redis 或转 JSON 时不用额外写 <code>.value</code>；<br>
+              2. <code>ACTIVE_TASKS.add(task); task.add_done_callback(ACTIVE_TASKS.discard)</code>：用一个集合抓牢后台协程的强引用防止被 GC 回收，跑完自动移除防内存泄漏。
+            </div>
+            <div class="code-wrap">
+              <div class="code-head"><span>V1 · gateway/job_state.py（绿色高亮为本步新增防线）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="1-23,26-34">import asyncio
+from enum import StrEnum
+
+class JobStatus(StrEnum):
+    QUEUED = "QUEUED"
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+    CANCELLED = "CANCELLED"
+
+TERMINAL_STATUSES = frozenset({JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED})
+
+# 合法状态跃迁白名单：三个终态映射空集合，任何代码都无法覆写终态
+ALLOWED_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
+    JobStatus.QUEUED: frozenset({JobStatus.RUNNING, JobStatus.CANCELLED, JobStatus.FAILED}),
+    JobStatus.RUNNING: frozenset({JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED}),
+    JobStatus.SUCCEEDED: frozenset(),
+    JobStatus.FAILED: frozenset(),
+    JobStatus.CANCELLED: frozenset(),
+}
+
+def can_transition(current: JobStatus, target: JobStatus) -&gt; bool:
+    return target in ALLOWED_TRANSITIONS[current]
+
+# 强引用后台任务池：防止 asyncio.create_task() 被垃圾回收器半路销毁
+ACTIVE_TASKS: set[asyncio.Task[None]] = set()
+
+def spawn_tracked_task(coro) -&gt; asyncio.Task[None]:
+    task = asyncio.create_task(coro)
+    ACTIVE_TASKS.add(task)
+    # 任务无论成功、异常还是取消，结束时自动移出集合
+    task.add_done_callback(ACTIVE_TASKS.discard)
+    return task</code></pre>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="v2">
+            <div class="syntax-tip">
+              🐍 <strong>这一步把 V1 接到 Redis</strong>：用 <code>SET ... NX EX</code> 抢占幂等锁，再用 Hash 存最新状态卡片 + Stream（带 <code>maxlen=500, approximate=True</code> 和 <code>expire</code>）存有序过程事件。
+            </div>
+            <div class="code-wrap">
+              <div class="code-head"><span>V2 · gateway/job_store.py（完整生产级 Redis 双写核心）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="17-29,31-55,57-73">import json
+import time
+from typing import Any, Protocol
+from uuid import uuid4
+from redis.asyncio import Redis
+
+class JobStore(Protocol):
+    async def create_or_get_idempotent(
+        self, tenant_id: str, idem_key: str, payload: dict[str, Any]
+    ) -&gt; tuple[str, bool]: ...
+    async def append_event(
+        self, job_id: str, event: str, data: dict[str, Any]
+    ) -&gt; str: ...
+    async def request_cancel(self, job_id: str, tenant_id: str) -&gt; bool: ...
+    async def is_cancelled(self, job_id: str) -&gt; bool: ...
+
+class RedisJobStore:
+    def __init__(self, redis: Redis, ttl_seconds: int = 86400) -&gt; None:
+        self.redis = redis  # 传入 decode_responses=True 的共享连接池
+        self.ttl = ttl_seconds
+
+    def _meta_key(self, job_id: str) -&gt; str:
+        return f"solar:job:meta:{job_id}"
+
+    def _stream_key(self, job_id: str) -&gt; str:
+        return f"solar:job:stream:{job_id}"
+
+    def _idem_key(self, tenant_id: str, idem_key: str) -&gt; str:
+        # 必须带 tenant_id 前缀，防止一车间与二车间恰好用了相同的幂等 Key
+        return f"solar:job:idem:{tenant_id}:{idem_key}"
+
+    async def create_or_get_idempotent(
+        self, tenant_id: str, idem_key: str, payload: dict[str, Any]
+    ) -&gt; tuple[str, bool]:
+        """返回 (job_id, is_new)。同租户同 Key 重放返回旧 job_id 且 is_new=False。"""
+        new_job_id = f"job_{uuid4().hex[:12]}"
+        # 单条原子占坑指令：绝不先 GET 再 SET
+        acquired = await self.redis.set(
+            self._idem_key(tenant_id, idem_key), new_job_id, nx=True, ex=300
+        )
+        if not acquired:
+            existing_id = await self.redis.get(self._idem_key(tenant_id, idem_key))
+            if existing_id:
+                return existing_id, False
+
+        # 先把 QUEUED 快照落进 Redis，再派发后台任务，杜绝前端刚拿 202 就查出 404
+        meta_key = self._meta_key(new_job_id)
+        await self.redis.hset(meta_key, mapping={
+            "job_id": new_job_id,
+            "tenant_id": tenant_id,
+            "status": "QUEUED",
+            "progress": "0",
+            "cancel_requested": "0",
+            "payload": json.dumps(payload, ensure_ascii=False),
+            "created_at": str(int(time.time())),
+        })
+        await self.redis.expire(meta_key, self.ttl)
+        return new_job_id, True
+
+    async def append_event(self, job_id: str, event: str, data: dict[str, Any]) -&gt; str:
+        """往 Stream 追加有序事件，同时限制最大长度并续期过期时间。"""
+        skey = self._stream_key(job_id)
+        msg_id = await self.redis.xadd(
+            skey,
+            fields={"event": event, "data": json.dumps(data, ensure_ascii=False)},
+            maxlen=500,
+            approximate=True,  # '~' 近似裁剪比精确裁剪快一个数量级
+        )
+        await self.redis.expire(skey, self.ttl)
+        return str(msg_id)
+
+    async def request_cancel(self, job_id: str, tenant_id: str) -&gt; bool:
+        """协同式取消：仅标记信号，由后台循环在安全检查点优雅停机。"""
+        meta = await self.redis.hgetall(self._meta_key(job_id))
+        if not meta or meta.get("tenant_id") != tenant_id:
+            return False
+        await self.redis.hset(self._meta_key(job_id), "cancel_requested", "1")
+        return True
+
+    async def is_cancelled(self, job_id: str) -&gt; bool:
+        return (await self.redis.hget(self._meta_key(job_id), "cancel_requested")) == "1"</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 真到生产上线时：手写队列 vs 主流现成组件怎么选？</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          现在你已经吃透了异步接单、幂等、状态机和 Redis 双写的底层原理。<strong>那么走上工作岗位后，不同体量的公司平时是怎么落地这一块的？</strong>（下面只列业界真正在大规模使用的主流方案）：
+        </p>
+        <div class="prod-grid">
+          <div class="prod-card">
+            <span class="tier-pill pill-green">中小体量 / 纯异步 FastAPI AI 后端</span>
+            <h4>轻量自研（Redis Streams）或 ARQ</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              如果团队本身就是全异步 FastAPI，用本篇手写的 Redis 方案或纯异步轻量队列 <strong>ARQ</strong> 最合适——没有冗余包袱，能直接复用 <code>AsyncOpenAI</code> 异步连接池，开发与排障成本最低。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-blue">中大型多业务 Python 集群</span>
+            <h4>Celery + Redis / RabbitMQ</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              Python 界老牌任务队列事实标准。自带定时任务（Beat）、死信重试、Worker 水平扩容和 Flower 监控面板。<strong>工程注意点</strong>：Celery Worker 默认是同步进程模型，调用异步 SDK 时需包一层 <code>asyncio.run()</code>。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-amber">跨天多步 / 带人工审批的长流程</span>
+            <h4>Temporal 或 LangGraph 持久化状态机</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              如果流程涉及“生成草稿 → 等人审批两小时 → 写回 ERP”，普通任务队列断了很难精准恢复上下文。重型业务常用 <strong>Temporal</strong>，而 AI Agent 编排领域目前主流则是模块四将学的 <strong>LangGraph Checkpointer</strong>。
+            </p>
+          </div>
+        </div>
+
+        <div class="interview-quote">
+          <strong>🎤 面试高分回答模板（被问“长任务怎么设计，为什么不用 BackgroundTasks？”）：</strong>
+          <p style="margin:6px 0 0;font-size:0.95rem;">
+            “FastAPI 自带的 <code>BackgroundTasks</code> 只留在单进程内存里，重启会丢、多 Worker 查不到进度。我们把接单和执行拆开：前端带 <code>Idempotency-Key</code> 请求，后端用 Redis <code>SET NX EX</code> 防重后先落库 <code>QUEUED</code> 再秒回 <code>202 Accepted</code>；后台协程执行并双写 Redis Hash（查快照）和 Stream（留流水），同时守住 5 态白名单防止终态被覆写。中小体量直接用纯异步自研或 ARQ 最轻快；后续扩到跨服务批处理再上 Celery 或 Temporal。”
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">7</span> 30 秒当场验收</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 为什么高并发防重校验要用 Redis 的 <code>SET ... NX EX</code>，而不能先 <code>GET</code> 查一遍没有再 <code>SET</code>？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. 因为 SET NX 占用内存更小</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 先查再写之间有时间缝隙，两个并发请求可能同时读到“不存在”从而各启动一个任务；SET NX 是单条原子指令，只有一个能抢成功</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 因为 Redis 不支持先 GET 后 SET</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：两步操作（Check-Then-Act）在并发下必然漏放双胞胎任务；<code>SET NX EX</code> 由 Redis 单线程原子执行且自带过期时间防止死锁，是分布式幂等占坑的标准写法。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 为什么必须先往 Redis 写入 <code>QUEUED</code> 初始状态，然后再启动后台任务、返回 <code>202</code>？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="true" type="button">A. 避免接口返回 202 后前端毫秒级来查状态时，后台协程还没来得及写库导致拿到 404</button>
+            <button class="quiz-opt" data-correct="false" type="button">B. 因为后台任务里不能写 Redis</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 为了故意拖慢接口响应速度</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：<code>asyncio.create_task</code> 只是把协程加入调度队列，并不保证立刻执行；只有同步先建好档再返 202，才能保证前端拿票即查必有记录。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./00_overview.html">← 上一篇：Day 11 导学与前置分级</a>
+        <a class="footer-btn" href="./02_sse_reconnect_last_event_id.html">下一篇：02 进电梯断网也不丢字的断点续播 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const btnSubmit = document.getElementById("sm-submit");
+      const btnDup = document.getElementById("sm-dup");
+      const btnRun = document.getElementById("sm-run");
+      const btnCancel = document.getElementById("sm-cancel");
+      const btnIllegal = document.getElementById("sm-illegal");
+      const btnReset = document.getElementById("sm-reset");
+      const badge = document.getElementById("sm-badge");
+      const log = document.getElementById("sm-log");
+      const lamps = document.querySelectorAll("#sm-states [data-st]");
+
+      let state = null;
+      let jobId = null;
+
+      function syncUI(msg) {
+        badge.textContent = state ? "当前状态：" + state + " (" + jobId + ")" : "当前状态：未创建";
+        lamps.forEach((p) => {
+          const st = p.getAttribute("data-st");
+          p.className = "state-lamp" + (st === state ? (st === "CANCELLED" ? " is-warn" : " is-on") : "");
+        });
+        btnRun.disabled = !state || state === "SUCCEEDED" || state === "FAILED" || state === "CANCELLED";
+        btnCancel.disabled = !state || state === "SUCCEEDED" || state === "FAILED" || state === "CANCELLED";
+        btnIllegal.disabled = state !== "SUCCEEDED" && state !== "CANCELLED";
+        if (msg) log.innerHTML = msg;
+      }
+
+      btnSubmit.addEventListener("click", () => {
+        if (!state) {
+          state = "QUEUED";
+          jobId = "job_9f3a81";
+          syncUI("<strong>[POST /v1/jobs/diagnose]</strong> 幂等键 K1 占坑成功！返回 <code>202 Accepted</code>，初始状态 <code>QUEUED</code> 已落盘。");
+        } else {
+          syncUI("<strong>[提示]</strong> 任务已创建，可尝试点“2. 手抖连点”或“3. 推进状态”。");
+        }
+      });
+
+      btnDup.addEventListener("click", () => {
+        if (!state) {
+          syncUI("<span style='color:var(--amber);'>请先点击「1. 提交任务」创建首单！</span>");
+          return;
+        }
+        syncUI("<span style='color:var(--green);'><strong>[幂等拦截成功！]</strong></span> Redis 查出 <code>idem:K1</code> 已绑定 <code>" + jobId + "</code>（状态 " + state + "），直接返还同一编号，<strong>省下 1 份重复大模型费</strong>！");
+      });
+
+      btnRun.addEventListener("click", () => {
+        if (state === "QUEUED") {
+          state = "RUNNING";
+          btnRun.textContent = "3. 完成推理 → SUCCEEDED";
+          syncUI("<strong>[后台接单运行]</strong> 状态跃迁：<code>QUEUED → RUNNING</code>，正在调用工具与推理大模型...");
+        } else if (state === "RUNNING") {
+          state = "SUCCEEDED";
+          syncUI("<span style='color:var(--green);'><strong>[分析完成]</strong></span> 进入终态 <code>SUCCEEDED</code>，诊断报告已持久化并设置 24 小时 TTL。现在可以试着点「5. 尝试把终态改回 RUNNING」！</span>");
+        }
+      });
+
+      btnCancel.addEventListener("click", () => {
+        state = "CANCELLED";
+        syncUI("<span style='color:var(--amber);'><strong>[协同取消]</strong></span> 置位 <code>cancel_requested=1</code>，后台在安全检查点优雅停机，进入终态 <code>CANCELLED</code>。");
+      });
+
+      btnIllegal.addEventListener("click", () => {
+        syncUI("<span style='color:var(--red);'><strong>[非法状态跃迁已拦截！]</strong></span> <code>can_transition(" + state + ", RUNNING) == False</code>！终态受白名单保护，绝不会被迟到回调覆写。");
+      });
+
+      btnReset.addEventListener("click", () => {
+        state = null;
+        jobId = null;
+        btnRun.textContent = "3. 推进到 RUNNING → SUCCEEDED";
+        syncUI("点击上方第 1 步按钮开始体验状态流转...");
+      });
+    })();
+  </script>
+</body>
+</html>

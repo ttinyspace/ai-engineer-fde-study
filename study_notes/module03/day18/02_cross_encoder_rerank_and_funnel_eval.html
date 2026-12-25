@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 18 - 02｜为什么粗排 Top-30 还要加一道精排？双塔 vs 交叉编码原理、主流 Rerank 选型、硬件实账与评测指标</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .unlock-box {
+      border: 1.5px dashed var(--accent-border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      background: color-mix(in srgb, var(--accent-soft) 55%, var(--card));
+      margin: 14px 0 20px;
+    }
+    .unlock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .unlock-title {
+      font-weight: 800;
+      font-size: 1.05rem;
+      color: var(--text-strong);
+    }
+    .math-lab-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 18px;
+      padding: 18px;
+      background: var(--card);
+    }
+    .math-panel {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 16px 18px;
+      background: var(--bg-soft);
+    }
+    .math-panel h4 {
+      margin: 0 0 12px;
+      font-size: 0.98rem;
+      color: var(--text-strong);
+    }
+    .ctrl-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-bottom: 12px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--text-strong);
+    }
+    .ctrl-row input[type="range"] {
+      accent-color: var(--accent);
+      width: 100%;
+    }
+    .ctrl-row select {
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--card);
+      color: var(--text-strong);
+      font-size: 0.88rem;
+    }
+    .metric-val {
+      font-family: var(--font-mono);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .stat-chip {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      text-align: center;
+    }
+    .stat-chip .k {
+      display: block;
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+    .stat-chip .v {
+      font-family: var(--font-mono);
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--text-strong);
+    }
+    .status-pill {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.84rem;
+      font-weight: 700;
+    }
+    .status-pass {
+      background: var(--green-soft);
+      color: var(--green);
+      border: 1px solid var(--green-border);
+    }
+    .status-drop {
+      background: var(--red-soft);
+      color: var(--red);
+      border: 1px solid var(--red-border);
+    }
+    .rel-select-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin: 10px 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day17/01_chinese_tokenizer_bm25_and_hybrid_architecture.html">Day 17 混合检索</a>
+        <a class="nav-pill" href="./01_query_rewrite_and_multi_query.html">01 提问改写与拆解</a>
+        <a class="nav-pill active" href="./02_cross_encoder_rerank_and_funnel_eval.html">02 精排原理与选型</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 18 · 02（【实战级】两阶段漏斗精排 + 排序评测指标 + 部署选型与成本账本）</span>
+        </div>
+        <h1>为什么粗排 Top-30 还要加一道精排？双塔 vs 交叉编码原理、主流 Rerank 选型、硬件实账与评测指标</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 阶段二：代码与实测已实跑回填</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本文全部代码（<code>rag/reranker.py</code>、<code>rag/native_rag.py</code> 扩展、<code>scripts/bench_rerank_pipeline.py</code>、<code>tests/test_reranker.py</code>）已在本机 <strong><code>Python 3.12.10</code></strong> + <strong><code>httpx 0.29.0</code></strong> + <strong><code>qdrant-client 1.20.1</code></strong> + <strong><code>jieba 0.42.1</code></strong> + <strong><code>rank-bm25 0.2.2</code></strong> + <strong><code>openai 3.62.2</code></strong> 下通过 <code>ruff check</code>（<strong>0 告警</strong>）与 <code>pytest</code>（<strong>57 passed, 1 warning</strong>）。<br/>
+            <strong>✅ 已实测对齐：</strong>已实时探测并跑通 <strong><code>qwen3-reranker-8b</code></strong>、<strong><code>cohere-rerank-v4.0-fast</code></strong>、<strong><code>jina-reranker-v3</code></strong> 三家 <code>/v1/rerank</code> 真实响应与漏斗对比（<strong>三家均将粗排 <code>Recall@1 = 60.0% / MRR = 0.800</code> 一举推至 <code>100.0% / 1.000</code></strong>！）；实测 <code>jina-reranker-v3</code> 返回值<strong>可为负数</strong>，并兼容 DashScope 原生嵌套格式。
+          </p>
+        </div>
+        <p class="hero-lead">
+          <strong>30 秒前情回忆：</strong>昨天真实 <code>text-embedding-3-small</code> 评测里混合粗排拿下了 <code>Recall@3 = 100.0%</code>，却有 <code>Q01</code>、<code>Q05</code>、<code>Q07</code>、<code>Q10</code> 共 <strong>4 道题卡在 <code>#2</code></strong>；上一篇在入口处把用户的残缺问法整干净、并发拿到了 <strong>Top-30 候选</strong>。本篇讲透怎么把真正的 <code>#1</code> 稳稳推回榜首，同时守住延迟和硬件账本。
+        </p>
+        <div class="meta-row">
+          <span>🧩 已核验模块：<code>rag/reranker.py</code> · <code>scripts/bench_rerank_pipeline.py</code>（57/57 passed · ruff 0）</span>
+          <span>📄 同名笔记：<a href="./02_cross_encoder_rerank_and_funnel_eval.md">02_cross_encoder_rerank_and_funnel_eval.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 粗排已经拿到 <code>Recall@3 = 100%</code> 了，为什么生产级 RAG 还是非加“精排”不可？</h2>
+        <p>昨天只有 24 条小语料时，<code>ALM-304</code>、<code>SC-112</code>、<code>棱线没了</code>、<code>ALM-412</code> 就已经有 4 道题卡在 <strong><code>#2</code></strong>。一旦放大到企业真实的 <strong>5 万～50 万条</strong>切片库，粗排 <code>Top-30</code> 里往往混着 <strong>20～25 条“看着沾边其实答非所问”的干扰项</strong>，真正最关键的那条很容易掉到 <code>#4 ~ #20</code>。此时如果不加中间筛选层，就会陷入两难死胡同：</p>
+
+        <div class="compare-grid">
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 选择 A：把粗排 Top-30 全塞给大模型</div>
+            <ul>
+              <li><strong>又贵又慢</strong>：30 条父块动辄 1 万～2 万 Tokens，首包等待时间（<code>TTFT</code>）与账单暴涨。</li>
+              <li><strong>容易“中间遗忘”</strong>：回忆 Day 1 注意力分布特性——噪声越多，大模型越容易被前排半对半错的内容带偏，看漏埋在中间的正确答案。</li>
+            </ul>
+          </div>
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 选择 B：直接一刀截粗排 Top-3</div>
+            <ul>
+              <li><strong>活活误杀正确答案</strong>：只要正确条文在粗排里排到 <code>#6</code> 或 <code>#12</code>，就永远见不到大模型的面，必然答错或误拒答。</li>
+            </ul>
+          </div>
+        </div>
+
+        <p style="margin-top:16px;"><strong>解决思路：漏斗式两阶段检索。</strong>就像企业招人一样，绝不会让技术总监逐字深面全部 10,000 份简历，也不会只凭关键字盲选前 3 份就发 Offer——先由<strong>海选粗排（<code>Dense + BM25 + RRF</code>）</strong>极速捞出 <strong>Top-30</strong>（尽量别漏），再由<strong>专门擅长逐字对照的精排模型</strong>细读这 30 条，重排选出含金量最高的 <strong>Top-5</strong>！</p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 两阶段漏斗完整流转图（先用大白话看懂分支，第 2 节再亮正式学名）</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 1000 295" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-d18-2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="148" y1="88" x2="180" y2="88" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d18-2)"/>
+                <line x1="336" y1="88" x2="368" y2="88" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d18-2)"/>
+                <line x1="528" y1="88" x2="558" y2="88" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d18-2)"/>
+
+                <line x1="620" y1="126" x2="620" y2="178" stroke="#d97706" stroke-width="2" marker-end="url(#arr-d18-2)"/>
+                <text x="628" y="156" font-size="10" fill="#b45309" font-weight="700">No（超时/5xx）</text>
+
+                <line x1="682" y1="88" x2="714" y2="88" stroke="#059669" stroke-width="2" marker-end="url(#arr-d18-2)"/>
+                <text x="687" y="79" font-size="10" fill="#047857" font-weight="700">Yes</text>
+
+                <line x1="848" y1="88" x2="876" y2="88" stroke="#059669" stroke-width="2" marker-end="url(#arr-d18-2)"/>
+                <text x="853" y="79" font-size="10" fill="#047857" font-weight="700">Yes</text>
+
+                <line x1="782" y1="126" x2="782" y2="178" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-d18-2)"/>
+                <text x="790" y="156" font-size="10" fill="#dc2626" font-weight="700">No（低于门槛）</text>
+
+                <path d="M 620 244 L 620 272 L 933 272 L 933 128" stroke="#d97706" stroke-width="2" stroke-dasharray="5 4" fill="none" marker-end="url(#arr-d18-2)"/>
+                <text x="782" y="287" text-anchor="middle" font-size="10" fill="#b45309" font-weight="700">回退直通父块回表作答</text>
+
+                <g class="svg-node" data-step="fn1">
+                  <rect x="12" y="50" width="136" height="76" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="80" y="78" text-anchor="middle" font-size="11" font-weight="700" fill="#312e81">1. 接收候选</text>
+                  <text x="80" y="96" text-anchor="middle" font-size="10" fill="#4338ca">唯一基准问题</text>
+                  <text x="80" y="111" text-anchor="middle" font-size="10" fill="#4338ca">+ 粗排去重 Top-30</text>
+                </g>
+
+                <g class="svg-node" data-step="fn2">
+                  <rect x="182" y="50" width="154" height="76" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="259" y="76" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">2. 进精排前预处理</text>
+                  <text x="259" y="95" text-anchor="middle" font-size="10" fill="#0369a1">拼上章节标题前缀</text>
+                  <text x="259" y="110" text-anchor="middle" font-size="10" fill="#0369a1">同父块最多占 2 坑</text>
+                </g>
+
+                <g class="svg-node" data-step="fn3">
+                  <rect x="370" y="50" width="158" height="76" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+                  <text x="449" y="76" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">3. 精排模型逐条细读</text>
+                  <text x="449" y="95" text-anchor="middle" font-size="10" fill="#6d28d9">问题与正文拼接打分</text>
+                  <text x="449" y="110" text-anchor="middle" font-size="10" fill="#6d28d9">设超时 1.5s～3.0s</text>
+                </g>
+
+                <g class="svg-node" data-step="fn4">
+                  <rect x="560" y="50" width="122" height="76" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="621" y="80" text-anchor="middle" font-size="11" font-weight="700" fill="#7c2d12">4. 接口正常</text>
+                  <text x="621" y="97" text-anchor="middle" font-size="11" font-weight="700" fill="#7c2d12">返回？</text>
+                  <text x="621" y="114" text-anchor="middle" font-size="10" fill="#c2410c">防单点故障</text>
+                </g>
+
+                <g class="svg-node" data-step="fn4b">
+                  <rect x="538" y="180" width="164" height="64" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="620" y="203" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f">4B. 优雅降级</text>
+                  <text x="620" y="220" text-anchor="middle" font-size="10" fill="#b45309">告警日志 + 直接回退</text>
+                  <text x="620" y="234" text-anchor="middle" font-size="10" fill="#b45309">使用粗排 Top-5</text>
+                </g>
+
+                <g class="svg-node" data-step="fn5">
+                  <rect x="716" y="50" width="132" height="76" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="782" y="77" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">4A. 重排截 Top-5</text>
+                  <text x="782" y="95" text-anchor="middle" font-size="10" fill="#047857">检查最高分是否</text>
+                  <text x="782" y="110" text-anchor="middle" font-size="10" fill="#047857">达到最低门槛</text>
+                </g>
+
+                <g class="svg-node" data-step="fn6">
+                  <rect x="878" y="50" width="110" height="76" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="933" y="78" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">5. 父块回表</text>
+                  <text x="933" y="96" text-anchor="middle" font-size="10" fill="#047857">复用 Day 16</text>
+                  <text x="933" y="111" text-anchor="middle" font-size="10" fill="#047857">带引用作答</text>
+                </g>
+
+                <g class="svg-node" data-step="fn5n">
+                  <rect x="718" y="180" width="128" height="64" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="782" y="206" text-anchor="middle" font-size="11" font-weight="700" fill="#991b1b">确定性拒答</text>
+                  <text x="782" y="224" text-anchor="middle" font-size="10" fill="#b91c1c">零大模型费防瞎编</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="fn1"><strong>[1. 接收候选]</strong> 承接上一篇输出：补全后的唯一核心基准问题（多意图拆解时各子问分别对应自身候选池）和粗排去重后的 Top-30。</div>
+              <div data-step-detail="fn2" style="display:none;"><strong>[2. 进精排前预处理]</strong> 送入前把 Day 15 的 <code>[文件名 | 章节路径]</code> 前缀拼回来防孤立切片失真；并限制同一个父块最多占 2 个子块坑位，避免 1 张大表格把 30 个坑全吞掉。</div>
+              <div data-step-detail="fn3" style="display:none;"><strong>[3. 精排模型逐条细读]</strong> 把问题和候选正文拼成一段一起深度打分，并强制设 <code>1.5s～3.0s</code> 超时，防止精排成为线上慢接口瓶颈。</div>
+              <div data-step-detail="fn4" style="display:none;"><strong>[4. 接口正常返回？]</strong> 只要精排服务超时、限流或返回 5xx，绝不报错 504 拖垮整个问答接口。</div>
+              <div data-step-detail="fn4b" style="display:none;"><strong>[4B. 优雅降级]</strong> 捕获异常记录告警日志，无缝回退使用 Day 17 混合粗排的 Top-5 照常完成父块回表与作答。</div>
+              <div data-step-detail="fn5" style="display:none;"><strong>[4A. 重排截 Top-5]</strong> 按新相关性分数降序截取前 5 名，再用本模型专属标定过的最低相关门槛过滤噪声。</div>
+              <div data-step-detail="fn6" style="display:none;"><strong>[5. 父块回表]</strong> 把高纯度 Top-5 交给 Day 16 的父块去重组装函数，生成带 <code>[来源: 文件名#P页码]</code> 的最终回答。</div>
+              <div data-step-detail="fn5n" style="display:none;"><strong>[确定性拒答]</strong> 最高分仍低于门槛，说明 30 条候选全是沾边噪声，直接礼貌拒答，省钱又杜绝瞎编。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 顺着漏斗，逐环拆透 3 大核心原理</h2>
+
+        <h3>2.1 双塔编码器（<code>Bi-Encoder</code>）vs 交叉编码器（<code>Cross-Encoder</code>） <span class="tier-pill pill-red">核心必会</span></h3>
+        <ul>
+          <li><strong><code>Bi-Encoder</code>（双塔编码器 · 粗排）</strong>：好比<strong>“各自填 1 张摘要表，再比表格相似度”</strong>。文档入库时独自压成向量，提问时问题也独自压成向量，两者在整个编码过程中<strong>根本没见过面</strong>，最后只算一次向量夹角。</li>
+          <li><strong><code>Cross-Encoder</code>（交叉编码器 · 精排）</strong>：好比<strong>“面对面逐字对话细查”</strong>。把问题与候选正文拼成同一段 <code>[CLS] 问题 [SEP] 候选文档 [SEP]</code>，让问题里的每个词与文档里的每个词做全量双向注意力交叉比对。</li>
+          <li><strong>用 Day 17 真实翻车题 <code>Q10</code> 秒懂差距</strong>：问 <code>“ALM-412 电源三相不均怎么查？”</code> 时，粗排里 <code>alm_413</code>（加热电源水冷流量不足）在 <code>BM25</code> 反超了正确答案 <code>alm_412</code>（三相电流不平衡）导致卡在 <code>#2</code>；交叉精排拼接细读时，<code>“三相不均”</code> 直接锁死 <code>“三相电流不平衡”</code>，把 <code>alm_412</code> 稳稳推回 <strong><code>#1</code></strong>！</li>
+        </ul>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th><code>Bi-Encoder</code>（双塔 · 粗排）</th>
+              <th><code>Cross-Encoder</code>（交叉 · 精排）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>能否离线预计算？</strong></td><td>✅ 能（入库算一次存向量库）</td><td>❌ 不能（须等提问现场拼接）</td></tr>
+            <tr><td><strong>词级交互深度</strong></td><td>浅（压成定长向量，丢细节）</td><td>极深（逐词全交叉注意力）</td></tr>
+            <tr><td><strong>直扫 10 万条切片耗时算账</strong></td><td>只编码查询 <strong>1 次</strong> + 毫秒级 HNSW</td><td>要跑 <strong>100,000 次</strong>前向！1ms/条也要 <strong>100 秒</strong></td></tr>
+            <tr><td><strong>漏斗里只处理 30 条</strong></td><td>负责把 10 万压到 30</td><td>只需 <strong>30 次</strong>（1 个 Batch 前向，GPU 几十毫秒）</td></tr>
+          </tbody>
+        </table>
+        <p><span class="tier-pill pill-green">了解即可</span> 除经典编码器外，新一代精排还有两类：① <strong>指令感知生成式精排</strong>（如 <code>Qwen3-Reranker-0.6B/4B/8B</code>，看输出 <code>yes/no</code> token 得分概率，32K+ 窗口并支持自定义指令）；② <strong>多文档同窗交互式精排</strong>（如 <code>Jina Reranker v3</code>，131K 同窗横向对比多篇候选）。</p>
+
+        <h3>2.2 为什么本地吐出 <code>-3.2 / +4.5</code>，API 返回 <code>0.04 / 0.99</code>？—— <code>Logit</code> 与 <code>Sigmoid</code> <span class="tier-pill pill-red">核心必会</span></h3>
+        <ul>
+          <li><strong><code>Logit</code>（原始未封顶打分）</strong>：模型输出层直接吐出的实数，范围 <code>(-∞, +∞)</code>；正数越大越相关，<code>0</code> 附近模棱两可，负数表示无关。</li>
+          <li><strong><code>Sigmoid</code>（S 形挤压函数）</strong>：把任意实数平滑压进 <code>(0, 1)</code> 区间方便设概率门槛，公式：<strong><code>σ(x) = 1 / (1 + e⁻ˣ)</code></strong>。</li>
+          <li><strong>3 个锚点直觉</strong>：<code>σ(0) = 0.5000</code> · <code>σ(+4.0) ≈ 0.9820</code> · <code>σ(-3.0) ≈ 0.0474</code>。</li>
+        </ul>
+        <div class="callout warn">
+          <div class="callout-title">⚠️ 线上接入精排必记的 3 条工程暗坑</div>
+          <ol style="margin:0;padding-left:20px;">
+            <li><strong>严禁跨模型复用拒答阈值</strong>：不同精排模型分数分布差异巨大，切模型必用黄金集重标门槛！</li>
+            <li><strong>默认精排子块 + 带章节标题前缀 + 同父块限占 2 坑</strong>：<code>bge-reranker-v2-m3</code> 虽架构上限 8192，但官方建议 <code>max_length=1024</code>；排超长父块易截断且慢。精排取 Top-5 后再回表取完整父块！</li>
+            <li><strong>短超时优雅降级</strong>：精排是提质增强层，设 <code>1.5s～3.0s</code> 超时，故障或 5xx 时告警并回退粗排 Top-5。</li>
+          </ol>
+        </div>
+
+        <h3>2.3 量化证明精排值回票价：<code>Precision@K</code> 与 <code>NDCG@K</code> <span class="tier-pill pill-red">核心必会</span></h3>
+        <p><strong>30 秒温习昨天指标：</strong><code>Recall@K</code> 只管“别漏”，<code>MRR</code> 只管“第 1 条排第几”。但若 Top-5 里混入 4 条垃圾（<code>Recall@5</code> 仍 100%！），或多证据问题有“完全相关 <code>2</code> 分 / 部分相关 <code>1</code> 分”之分，就必须补上这两个指标：</p>
+        <ul>
+          <li><strong><code>Precision@K</code>（前 K 名含金量）</strong>：前 K 条里真正有用的占比。例：Top-5 里仅 <code>#1</code> 和 <code>#3</code> 有用 → <code>Precision@5 = 2 / 5 = 40.0%</code>。</li>
+          <li><strong><code>NDCG@K</code>（归一化折损累计增益）</strong>：衡量“最干货的文档是不是排在最前”——先按相关度打分（<code>2 = 完全相关</code>、<code>1 = 部分相关</code>、<code>0 = 无关</code>），且排得越靠后打折越狠（除以 <code>log₂(排名 + 1)</code>：第 1 名 <code>1.000</code>、第 2 名 <code>1.585</code>、第 3 名 <code>2.000</code>）。看 <code>K=3</code> 线性增益手算：理想排序 <code>[2,1,0]</code> 得 <code>2/1.000 + 1/1.585 + 0/2.000 = 2.631</code>；粗排倒挂 <code>[0,1,2]</code> 得 <code>0/1.000 + 1/1.585 + 2/2.000 = 1.631</code> → <strong><code>1.631 / 2.631 = 0.620</code></strong>；精排推回 <code>[2,1,0]</code> → <strong><code>1.000</code></strong>！最后亮出正式公式：<code>DCG@K = Σ relᵢ / log₂(i + 1)</code>，<code>NDCG@K = DCG@K / IDCG@K</code>（<code>0~1</code>，越接近 <code>1.000</code> 越好）。</li>
+        </ul>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🧮 Sigmoid 分数映射与 NDCG@3 排序质量验算台（纯精确数学公式，零假数据）</span>
+            <span class="tier-pill pill-blue">实时重算锚点与折损得分</span>
+          </div>
+          <div class="math-lab-grid">
+            <div class="math-panel">
+              <h4>① Logit → Sigmoid 概率与拒答阈值检验</h4>
+              <label class="ctrl-row">
+                原始 Logit 分数 x = <span id="sig-x-val" class="metric-val">0.0</span>
+                <input id="sig-x" type="range" min="-6.0" max="6.0" step="0.1" value="0.0" />
+              </label>
+              <label class="ctrl-row">
+                拒答阈值 threshold = <span id="sig-th-val" class="metric-val">0.35</span>
+                <input id="sig-th" type="range" min="0.05" max="0.90" step="0.01" value="0.35" />
+              </label>
+              <div class="stat-strip">
+                <div class="stat-chip"><span class="k">σ(x) 精确值</span><span id="sig-out" class="v">0.5000</span></div>
+                <div class="stat-chip"><span class="k">e⁻ˣ 数值</span><span id="sig-exp" class="v">1.0000</span></div>
+              </div>
+              <div id="sig-status" class="status-pill status-pass">✅ 保留候选（σ(x) ≥ 阈值）</div>
+              <p style="margin:10px 0 0;font-size:0.84rem;color:var(--muted);">
+                试试把 x 拖到 <code>+4.0</code>（≈ <code>0.9820</code>）或 <code>-3.0</code>（≈ <code>0.0474</code>），体会为什么没做 Sigmoid 归一化直接套 <code>0.35</code> 阈值会误杀大片！
+              </p>
+            </div>
+
+            <div class="math-panel">
+              <h4>② NDCG@3 与 Precision@3 折损计算器</h4>
+              <label class="ctrl-row">
+                预设排序场景
+                <select id="ndcg-preset">
+                  <option value="0,1,2" selected>粗排倒挂 [0, 1, 2]（最相关落到 #3）</option>
+                  <option value="1,2,0">轻度错位 [1, 2, 0]（最相关卡在 #2）</option>
+                  <option value="2,1,0">理想排序 [2, 1, 0]（精排完美推顶）</option>
+                  <option value="2,0,0">噪声污染 [2, 0, 0]（1 条真 + 2 条垃圾）</option>
+                </select>
+              </label>
+              <div class="rel-select-row">
+                <label class="ctrl-row" style="margin:0;">
+                  #1 相关度
+                  <select id="rel-1">
+                    <option value="0">0 无关</option>
+                    <option value="1">1 部分</option>
+                    <option value="2">2 完全</option>
+                  </select>
+                </label>
+                <label class="ctrl-row" style="margin:0;">
+                  #2 相关度
+                  <select id="rel-2">
+                    <option value="0">0 无关</option>
+                    <option value="1">1 部分</option>
+                    <option value="2">2 完全</option>
+                  </select>
+                </label>
+                <label class="ctrl-row" style="margin:0;">
+                  #3 相关度
+                  <select id="rel-3">
+                    <option value="0">0 无关</option>
+                    <option value="1">1 部分</option>
+                    <option value="2">2 完全</option>
+                  </select>
+                </label>
+              </div>
+              <table class="data-table" style="margin:8px 0;font-size:0.84rem;">
+                <thead>
+                  <tr><th>名次</th><th>相关度 rel</th><th>折损分母 log₂(i+1)</th><th>折损贡献</th></tr>
+                </thead>
+                <tbody id="ndcg-tbody"></tbody>
+              </table>
+              <div class="stat-strip">
+                <div class="stat-chip"><span class="k">DCG@3</span><span id="ndcg-dcg" class="v">1.631</span></div>
+                <div class="stat-chip"><span class="k">IDCG@3</span><span id="ndcg-idcg" class="v">2.631</span></div>
+                <div class="stat-chip"><span class="k">NDCG@3</span><span id="ndcg-val" class="v">0.620</span></div>
+                <div class="stat-chip"><span class="k">Precision@3</span><span id="ndcg-p3" class="v">66.7%</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <h3>2.4 端到端延迟拆解与 Top-N 黄金甜点</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>链路阶段</th>
+              <th>典型耗时量级（经验参考）</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>查询改写（Day 18-01）</strong></td><td><strong><code>0 ms</code></strong>（短路）或 <code>~180～450 ms</code></td><td>单轮明确编号直接跳过</td></tr>
+            <tr><td><strong>问题向量化（Embedding API）</strong></td><td><code>~30～80 ms</code></td><td>单句很短</td></tr>
+            <tr><td><strong>混合粗排（Dense + BM25 + RRF）</strong></td><td><code>~10～35 ms</code></td><td>捞出 <code>Top-30</code></td></tr>
+            <tr><td><strong>精排（<code>30 → 5</code>）</strong></td><td><strong><code>~30～90 ms</code></strong>（4090 本地）或 <strong><code>~80～250 ms</code></strong>（云 API）</td><td>相比大模型生成非常划算</td></tr>
+            <tr><td><strong>大模型生成首字（<code>TTFT</code>）</strong></td><td><code>~400～1200 ms</code></td><td>少塞 25 条噪声反而大幅缩短 <code>TTFT</code></td></tr>
+          </tbody>
+        </table>
+        <p><strong>黄金甜点参数：</strong>主流生产绝大多数 RAG 项目落在 <strong>粗排 <code>Top-20 ~ Top-50</code> → 精排 <code>Top-3 ~ Top-5</code></strong>。粗排低于 20 容易漏召回，高于 100 精排延迟与费用剧增而精度几乎不再涨；给大模型喂 3～5 条高纯度父块效果最稳。</p>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 全懂了再看选型：企业真实分工、4 大主流方案与显卡算力实账</h2>
+
+        <h3>3.1 企业真实分工（严禁造假轮子）</h3>
+        <ul>
+          <li><strong>直接交给成熟引擎 / 云服务的：</strong>精排模型权重与底层批处理推理（<strong>TEI</strong>、<strong>vLLM</strong>、云端 <code>/v1/rerank</code> 服务）。</li>
+          <li><strong>工程师真正要写的核心代码：</strong>① 统一异步精排适配层（方便热切供应商）；② 进精排前章节前缀拼接与单父块限额；③ 黄金集阈值标定与短超时优雅降级；④ 量化回归对比脚本。</li>
+        </ul>
+
+        <h3>3.2 四大主流 Rerank 方案横向对比（含版本定位、协议合规与成本边界）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>方案与版本定位</th>
+              <th>架构 / 规模</th>
+              <th>开源协议与商业合规</th>
+              <th>窗口 / 特色</th>
+              <th>计费或部署边界</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><code>BAAI/bge-reranker-v2-m3</code></strong><br/><span class="tier-pill pill-green">存量主流稳定版</span></td>
+              <td><code>Cross-Encoder</code><br/>~568M</td>
+              <td><strong>Apache-2.0</strong><br/>（✅ 可私有化商用）</td>
+              <td>架构 8192；官方建议 <code>max_length=1024</code></td>
+              <td>开源极省卡；第三方 API 按输入 Token 极低价</td>
+            </tr>
+            <tr>
+              <td><strong><code>Qwen/Qwen3-Reranker</code></strong><br/><span class="tier-pill pill-blue">新锐推荐版</span></td>
+              <td>指令感知 LLM<br/><code>0.6B / 4B / 8B</code></td>
+              <td><strong>Apache-2.0</strong><br/>（✅ 可私有化商用）</td>
+              <td><code>32K+</code> 长窗口，支持自定义业务排序指令</td>
+              <td>vLLM 必配 <code>--runner pooling</code> + <code>--hf_overrides</code> 映射 <code>no/yes</code> logits</td>
+            </tr>
+            <tr>
+              <td><strong><code>Jina Reranker</code>（<code>v2 / v3</code>）</strong></td>
+              <td><code>v3</code> ~0.6B 多文档同窗</td>
+              <td><strong>⚠️ 协议红线</strong>：历史开源权重为 <code>CC-BY-NC-4.0</code>（非商用），商用须授权</td>
+              <td><code>v3</code> 支持 <code>131K</code> 同窗横向对比</td>
+              <td>云 API 约 <code>$0.05 / 1M</code> input tokens</td>
+            </tr>
+            <tr>
+              <td><strong><code>Cohere Rerank 3.5</code></strong></td>
+              <td>闭源企业精排</td>
+              <td><strong>纯闭源商用 API</strong><br/>（无开源权重）</td>
+              <td><code>4096</code> 窗口，支持半结构化 JSON，<code>/v2/rerank</code> 契约鼻祖</td>
+              <td>约 <code>$2.00 / 1,000 searches</code>（至多 100 篇）；国内内网出境受限</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout info">
+          <div class="callout-title">✅ 实测对齐：3 大真实 <code>/v1/rerank</code> 响应 JSON 差异与分数分布（2026-12-22 本机实测 HTTP 200）</div>
+          <ul style="margin:0;padding-left:20px;">
+            <li><strong><code>qwen3-reranker-8b</code></strong>：返回 <code>results[].document</code>（纯 <code>str</code>）+ <code>index</code> + <code>relevance_score</code> + <code>usage.prompt_tokens</code>；本轮 Top-1 目标分密集在 <strong><code>0.9933～0.9997</code></strong>。</li>
+            <li><strong><code>cohere-rerank-v4.0-fast</code></strong>：无 <code>document</code> 与 <code>usage</code>，附 <code>meta.billed_units.search_units</code>；本轮 Top-1 目标分 <strong><code>0.6890～0.9371</code></strong>。</li>
+            <li><strong><code>jina-reranker-v3</code></strong>：无 <code>document</code>，附 <code>usage.total_tokens</code>；本轮 Top-1 目标分 <strong><code>0.2285～0.6542</code></strong>，Top-2 分 <strong><code>-0.1012～0.1473</code>（实测返回负数！严禁强加 <code>ge=0.0</code>！）</strong>。</li>
+            <li><strong>阿里云百炼 DashScope 原生接口（<code>gte-rerank-v2</code>）</strong>：请求体嵌套 <code>input</code>/<code>parameters</code>、响应嵌套 <code>output.results</code>；<code>OpenAICompatibleReranker(api_style="dashscope_native")</code> 已完成适配与单测验证。</li>
+          </ul>
+        </div>
+
+        <h3>3.3 硬件算力、显卡实账与云端 vs 私有化拐点</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>算力档位</th>
+              <th>可运行精度 / 模型</th>
+              <th>显存 / 内存占用与 30 条候选参考耗时</th>
+              <th>适用定位</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>CPU（无独显）</strong></td>
+              <td><code>bge-reranker-v2-m3</code></td>
+              <td>内存 ~2 GB；优化多核 CPU（TEI/ONNX）约 <code>250～450 ms</code>；裸跑 PyTorch FP32 可达 <code>1.5s～3.5s</code></td>
+              <td>仅限低并发离线评测</td>
+            </tr>
+            <tr>
+              <td><strong>本机 <code>RTX 3070</code>（8GB）</strong></td>
+              <td><code>bge-reranker-v2-m3</code> / <code>Qwen3-0.6B</code> FP16</td>
+              <td><code>bge-reranker-v2-m3</code> FP16 权重 ~1.1 GB，运行态 ~2.5～3 GB</td>
+              <td>本地开发与实验验证足够</td>
+            </tr>
+            <tr>
+              <td><strong><code>RTX 4090</code>（24GB）/ <code>5090</code>（32GB）</strong></td>
+              <td><code>bge-reranker-v2-m3</code>（TEI）或 <code>Qwen3-4B</code> FP16</td>
+              <td>TEI 跑 <code>bge-reranker-v2-m3</code> 仅占 ~2.5～3 GB，30 条 <strong><code>~30～45 ms</code></strong>（PyTorch 原生 ~65～90 ms）；<code>Qwen3-4B</code> FP16 权重 ~8 GB，运行态 ~10～12 GB</td>
+              <td>¥1.5～2 万（4090 量级），可与 Embedding 合部</td>
+            </tr>
+            <tr>
+              <td><strong>数据中心卡（<code>L40S 48G</code> / <code>A100 80G</code> / <code>H20 96G</code>）</strong></td>
+              <td><code>Qwen3-Reranker-8B</code> FP16 高并发动态批处理</td>
+              <td>FP16 权重 ~16 GB，运行态 ~20～24 GB</td>
+              <td>企业高并发或与主 LLM 混部</td>
+            </tr>
+          </tbody>
+        </table>
+        <p><strong>成本拐点：</strong>日均 <code>&lt; 5 万</code> 次查询优先云端 API（月费几十～几百元，免运维）；日均 <code>&gt; 20 万</code> 次查询或要求数据不出内网，单张 <code>RTX 4090</code> / <code>L40S</code> 私有化部署通常半年内回本。</p>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 已实跑核心源码、真实漏斗对比实测与面试高频追问自测</h2>
+
+        <h3>4.1 核心工程实现与节选：<code>rag/reranker.py</code> 与 <code>native_rag.py</code> 扩展</h3>
+        <p>已完成 <code>rag/reranker.py</code>、<code>rag/native_rag.py</code> 向后兼容扩展、<code>scripts/bench_rerank_pipeline.py</code> 与 <code>tests/test_reranker.py</code>（7 项精排/全链路单测全绿，<code>ruff</code> 0 告警）。</p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/reranker.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">def _parse_rerank_results(
+    raw_results: Any,
+    *,
+    doc_count: int,
+) -&gt; list[RerankScoreItem]:
+    """统一解析不同供应商返回的结果数组，仅依赖核心字段 `index` 与 `relevance_score`。"""
+    if not isinstance(raw_results, list):
+        raise ValueError(f"精排响应 results 字段不是列表: {type(raw_results).__name__}")
+
+    items: list[RerankScoreItem] = []
+    seen_indices: set[int] = set()
+    for row in raw_results:
+        if not isinstance(row, dict):
+            raise ValueError(f"精排结果项格式非法: {row!r}")
+        if "index" not in row or "relevance_score" not in row:
+            raise ValueError(f"精排结果项缺少 index 或 relevance_score: {row!r}")
+        idx = int(row["index"])
+        if idx &lt; 0 or idx &gt;= doc_count:
+            raise ValueError(f"精排返回越界 index={idx}（文档总数={doc_count}）")
+        if idx in seen_indices:
+            continue
+        seen_indices.add(idx)
+        score = float(row["relevance_score"])
+        if not math.isfinite(score):
+            raise ValueError(f"精排返回非有限数值 relevance_score={score!r}")
+        # 注意：RerankScoreItem.relevance_score 允许负数（实测 jina-reranker-v3 会返回负分）
+        items.append(RerankScoreItem(index=idx, relevance_score=score))
+
+    items.sort(key=lambda x: (-x.relevance_score, x.index))
+    return items</code></pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/reranker.py（超时降级核心）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">        try:
+            score_items = await asyncio.wait_for(
+                self._client.score(
+                    query,
+                    documents,
+                    top_n=len(documents),
+                    timeout_seconds=eff_timeout,
+                ),
+                timeout=eff_timeout,
+            )
+        except Exception as exc:
+            # 注意：不捕获 BaseException，确保 asyncio.CancelledError 正常向上传播
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            reason = f"{type(exc).__name__}: {exc}"
+            logger.warning(
+                "精排模型 %s 失败或超时（%.1fms），优雅降级回退粗排 Top-%d: %s",
+                self._client.model_name,
+                elapsed_ms,
+                top_k,
+                reason,
+            )
+            return self._build_fallback_outcome(
+                prepared,
+                top_k=top_k,
+                reason=reason,
+                latency_ms=elapsed_ms,
+            )</code></pre>
+        </div>
+
+        <h3>4.2 本机真实漏斗对比实测（<code>text-embedding-3-small 1536d</code> × 24 条光伏切片 × 10 条查询）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>方案</th>
+              <th><code>R@1</code></th>
+              <th><code>R@3</code></th>
+              <th><code>R@5</code></th>
+              <th><strong><code>MRR</code></strong></th>
+              <th><code>P@5</code></th>
+              <th><strong><code>NDCG@5</code></strong></th>
+              <th><code>P50(ms)</code></th>
+              <th><code>P95(ms)</code></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Hybrid 粗排基线（RRF <code>k=60</code>）</strong></td>
+              <td><code>60.0%</code></td>
+              <td><code>100.0%</code></td>
+              <td><code>100.0%</code></td>
+              <td><code>0.800</code></td>
+              <td><code>30.0%</code></td>
+              <td><code>0.813</code></td>
+              <td><code>-</code></td>
+              <td><code>-</code></td>
+            </tr>
+            <tr>
+              <td><strong>+ <code>qwen3-reranker-8b</code></strong></td>
+              <td><strong><code>100.0%</code></strong></td>
+              <td><code>100.0%</code></td>
+              <td><code>100.0%</code></td>
+              <td><strong><code>1.000</code></strong></td>
+              <td><code>34.0%</code></td>
+              <td><code>0.951</code></td>
+              <td><code>1060.4</code></td>
+              <td><code>1347.9</code></td>
+            </tr>
+            <tr>
+              <td><strong>+ <code>cohere-rerank-v4.0-fast</code></strong></td>
+              <td><strong><code>100.0%</code></strong></td>
+              <td><code>100.0%</code></td>
+              <td><code>100.0%</code></td>
+              <td><strong><code>1.000</code></strong></td>
+              <td><code>34.0%</code></td>
+              <td><code>0.950</code></td>
+              <td><code>504.6</code></td>
+              <td><strong><code>5719.3</code></strong></td>
+            </tr>
+            <tr>
+              <td><strong>+ <code>jina-reranker-v3</code></strong></td>
+              <td><strong><code>100.0%</code></strong></td>
+              <td><code>100.0%</code></td>
+              <td><code>100.0%</code></td>
+              <td><strong><code>1.000</code></strong></td>
+              <td><strong><code>36.0%</code></strong></td>
+              <td><strong><code>0.962</code></strong></td>
+              <td><strong><code>403.3</code></strong></td>
+              <td><strong><code>1016.2</code></strong></td>
+            </tr>
+            <tr>
+              <td><em>离线可控（<code>ConceptSemantic</code> + <code>LexicalCross</code>）</em></td>
+              <td><code>50%→100%</code></td>
+              <td><code>90%→100%</code></td>
+              <td><code>90%→100%</code></td>
+              <td><code>0.714→1.000</code></td>
+              <td><code>32%→30%</code></td>
+              <td><code>0.773→0.906</code></td>
+              <td><code>0.8</code></td>
+              <td><code>2.2</code></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout warn">
+          <div class="callout-title">🔥 实跑抓到的 3 个真生产现象（面试绝佳素材）</div>
+          <ol style="margin:0;padding-left:20px;">
+            <li><strong>昨日 4 道 <code>#2</code> 题全部推回 <code>#1</code></strong>：<code>Q01</code>（<code>ALM-304</code>）、<code>Q05</code>（<code>SC-112</code>）、<code>Q07</code>（<code>棱线没了</code>）、<code>Q10</code>（<code>ALM-412</code>）在三家真实精排下全升 <code>#1</code>，<code>MRR</code> 飙至满分 <strong><code>1.000</code></strong>！</li>
+            <li><strong>不可跨模型复用阈值铁证</strong>：同样答对 <code>Q08</code>（<code>crucible_life</code>），Qwen 打 <strong><code>0.9933</code></strong>、Cohere 打 <strong><code>0.6890</code></strong>、Jina 仅打 <strong><code>0.2285</code></strong>（且 5 道题 Top-2 为负数）。</li>
+            <li><strong>长尾毛刺证明降级必接</strong>：<code>cohere-rerank-v4.0-fast</code> 的 <code>P50</code> 仅 <code>504.6ms</code>，但 <code>Q07</code> 偶发飙到 <strong><code>5719.3ms</code></strong>（超 11 倍 P50）！</li>
+          </ol>
+        </div>
+
+        <h3>4.3 面试高频追问自测</h3>
+
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 1：</strong>既然精排模型更准，为什么不能删掉 Qdrant 直接拿 <code>bge-reranker-v2-m3</code> 扫 10 万条文档？</summary>
+          <div class="tier-lookup-body">
+            <code>Cross-Encoder</code> 必须把“问题 + 文档”现场拼接做交叉注意力，<strong>无法离线预计算索引</strong>。10 万条意味着每次查询跑 100,000 次前向（1ms/条也要 <strong>100 秒</strong>）。必须走漏斗架构：双塔 + BM25 粗排捞出 30 条，再让精排只跑 30 次前向（GPU 几十毫秒）。
+          </div>
+        </details>
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 2：</strong>精排服务偶发 5 秒超时导致 504，同时切新模型后大量正常提问误触发拒答，怎么根治？</summary>
+          <div class="tier-lookup-body">
+            ① 加短超时保护（<code>1.5s～3.0s</code>），超时/5xx 捕获告警并<strong>优雅降级回退粗排 Top-5</strong>；② 绝不跨模型复用阈值！确认是否经过 <code>Sigmoid</code> 归一化，并用黄金集重画分布、重标门槛后再上线。
+          </div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>面试题 3：</strong>客户内网无外网，只给 1 张 <code>RTX 4090</code>（24GB）要求免费商用并跑向量化 + 精排，怎么选型？</summary>
+          <div class="tier-lookup-body">
+            严禁擅自拉取历史 <code>CC-BY-NC-4.0</code> 非商用协议的 <code>Jina</code> 权重！推荐全 Apache-2.0 / MIT 组合：精排用 <code>BAAI/bge-reranker-v2-m3</code> + Rust 引擎 <strong>TEI</strong>（FP16 运行态仅占 ~2.5～3 GB，30 条 ~30～45 ms），向量化配 <code>bge-m3</code>（FP16 ~4 GB），剩余 16 GB+ 显存还可按量化方案兼顾轻量对话模型。
+          </div>
+        </details>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./01_query_rewrite_and_multi_query.html">← 上一篇：01 提问改写与拆解</a>
+        <a class="footer-btn" href="../../index.html">返回学习中心首页 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      /* 1. Sigmoid 精确映射验算 */
+      const sigX = document.getElementById("sig-x");
+      const sigTh = document.getElementById("sig-th");
+      const sigXVal = document.getElementById("sig-x-val");
+      const sigThVal = document.getElementById("sig-th-val");
+      const sigOut = document.getElementById("sig-out");
+      const sigExp = document.getElementById("sig-exp");
+      const sigStatus = document.getElementById("sig-status");
+
+      function renderSigmoid() {
+        if (!sigX || !sigTh || !sigOut || !sigExp || !sigStatus) return;
+        const x = Number(sigX.value);
+        const th = Number(sigTh.value);
+        const expNeg = Math.exp(-x);
+        const prob = 1 / (1 + expNeg);
+        sigXVal.textContent = x >= 0 ? "+" + x.toFixed(1) : x.toFixed(1);
+        sigThVal.textContent = th.toFixed(2);
+        sigExp.textContent = expNeg >= 100 ? expNeg.toFixed(1) : expNeg.toFixed(4);
+        sigOut.textContent = prob.toFixed(4);
+        if (prob >= th) {
+          sigStatus.className = "status-pill status-pass";
+          sigStatus.textContent = "✅ 保留候选（σ(x) = " + prob.toFixed(4) + " ≥ " + th.toFixed(2) + "）";
+        } else {
+          sigStatus.className = "status-pill status-drop";
+          sigStatus.textContent = "🛑 拒答拦截（σ(x) = " + prob.toFixed(4) + " < " + th.toFixed(2) + "）";
+        }
+      }
+
+      if (sigX && sigTh) {
+        sigX.addEventListener("input", renderSigmoid);
+        sigTh.addEventListener("input", renderSigmoid);
+        renderSigmoid();
+      }
+
+      /* 2. NDCG@3 与 Precision@3 精确数学验算（线性增益版） */
+      const presetEl = document.getElementById("ndcg-preset");
+      const relEls = [
+        document.getElementById("rel-1"),
+        document.getElementById("rel-2"),
+        document.getElementById("rel-3")
+      ];
+      const tbody = document.getElementById("ndcg-tbody");
+      const dcgEl = document.getElementById("ndcg-dcg");
+      const idcgEl = document.getElementById("ndcg-idcg");
+      const ndcgEl = document.getElementById("ndcg-val");
+      const p3El = document.getElementById("ndcg-p3");
+
+      function applyPreset() {
+        if (!presetEl || relEls.some((el) => !el)) return;
+        const parts = presetEl.value.split(",");
+        parts.forEach((v, idx) => {
+          relEls[idx].value = v;
+        });
+        renderNdcg();
+      }
+
+      function calcDcg(arr) {
+        return arr.reduce((sum, rel, idx) => sum + rel / Math.log2(idx + 2), 0);
+      }
+
+      function renderNdcg() {
+        if (!tbody || relEls.some((el) => !el)) return;
+        const rels = relEls.map((el) => Number(el.value));
+        const ideal = rels.slice().sort((a, b) => b - a);
+        const dcg = calcDcg(rels);
+        const idcg = calcDcg(ideal);
+        const ndcg = idcg > 0 ? dcg / idcg : 0;
+        const hits = rels.filter((r) => r >= 1).length;
+
+        tbody.innerHTML = rels
+          .map((r, idx) => {
+            const rank = idx + 1;
+            const denom = Math.log2(rank + 1);
+            const contrib = r / denom;
+            return (
+              "<tr>" +
+              "<td><strong>#" + rank + "</strong></td>" +
+              "<td><code>" + r + "</code></td>" +
+              "<td><code>" + denom.toFixed(3) + "</code></td>" +
+              "<td><strong><code>" + contrib.toFixed(3) + "</code></strong></td>" +
+              "</tr>"
+            );
+          })
+          .join("");
+
+        dcgEl.textContent = dcg.toFixed(3);
+        idcgEl.textContent = idcg.toFixed(3);
+        ndcgEl.textContent = ndcg.toFixed(3);
+        p3El.textContent = ((hits / 3) * 100).toFixed(1) + "%";
+      }
+
+      if (presetEl && relEls.every(Boolean)) {
+        presetEl.addEventListener("change", applyPreset);
+        relEls.forEach((el) => el.addEventListener("change", renderNdcg));
+        applyPreset();
+      }
+    })();
+  </script>
+</body>
+</html>

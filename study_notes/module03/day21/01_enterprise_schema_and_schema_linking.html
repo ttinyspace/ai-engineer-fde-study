@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 21｜01 企业业务库建模与精准选表全拆解</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .unlock-box {
+      border: 1.5px dashed var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 50%, var(--card));
+      border-radius: var(--radius);
+      padding: 18px 22px;
+      margin: 16px 0;
+    }
+    .unlock-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.92rem;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .unlock-btn:hover {
+      opacity: 0.92;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day19/00_supplement_hnsw_and_payload_index.html">Day 19 伴读补课</a>
+        <a class="nav-pill active" href="./01_enterprise_schema_and_schema_linking.html">Day 21·01 建模与选表</a>
+        <a class="nav-pill" href="./02_few_shot_sql_and_architecture_selection.html">Day 21·02 例题与选型</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 21（目标 1 + 目标 2 · 80 分 · 【实战级】）</span>
+        </div>
+        <h1>百表大库怎么让大模型“不瞎编表名”？企业业务库建模与精准选表全拆解</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">📖 阶段一：原理与架构讲义（代码待学完后按需触发实跑生成）</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本机 <code>stage2_code/.venv</code> 环境为 <strong><code>Python 3.12.10</code></strong>、内置 <strong><code>SQLite 3.49.1</code></strong>、<strong><code>qdrant-client 1.20.1</code></strong>（已移除 <code>search()</code>，统一用 <code>query_points()</code>）、<strong><code>pydantic 2.14.4</code></strong>、<strong><code>openai 3.62.2</code></strong>、<strong><code>jieba 0.42.1</code></strong>、<strong><code>rank-bm25 0.2.2</code></strong>；文中 <code>sqlite_master</code> / <code>PRAGMA</code> 元数据自省与 <code>QdrantClient(":memory:").query_points(...)</code> 片段均已在本机实跑核验；表结构对齐项目既有 <code>WS-01 / WS-02</code>、双车间联合唯一键与 <code>L1～L4</code> 密级约定。<br/>
+            <strong>⏳ 待对齐：</strong><code>sqlalchemy</code>（MIT，存量稳定 2.0.x / 最新 2.1.x）、<code>sqlglot</code>（MIT，30.x，留待 Day 22 安全改写）与 <code>vanna</code> 当前<strong>未安装</strong>在本机 <code>.venv</code>；16 表建库脚本、完整选表模块与单测待触发阶段二后再实跑回填。
+          </p>
+        </div>
+        <p class="hero-lead">
+          厂长要问“一车间上个月断线次数最多的前 3 台炉子，对应的维护成本和班组长分别是谁？”这类跨表精确统计翻遍 PDF 也算不出来，必须去业务数据库里查。本篇先用大白话打通全局流程，再逐环拆解怎么建好贴近真实工厂的 16 张表，以及怎么在百表大库里精准挑表、自动补桥、对齐真实代号。
+        </p>
+        <div class="meta-row">
+          <span>🗂️ 同名笔记：<a href="./01_enterprise_schema_and_schema_linking.md">01_enterprise_schema_and_schema_linking.md</a></span>
+          <span>⏭️ 下一篇：<a href="./02_few_shot_sql_and_architecture_selection.html">黄金例题库与选型实账 →</a></span>
+        </div>
+      </section>
+
+      <!-- 第一节：零偷跑，纯大白话 -->
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 从“一问就翻车”看懂精准选表的全局流程</h2>
+
+        <h3>1.1 把所有建表说明一股脑塞给模型，会出什么惨案？</h3>
+        <p>最直觉但几乎必翻车的“偷懒做法”是：干脆把库里<strong>每一张表的建表说明书</strong>全部拼接起来，一股脑塞进提问里让大模型自己挑、自己写查询语句。真到了企业里（动辄 150～300 张表），立刻会连撞 <strong>4 堵南墙</strong>：</p>
+        <ol>
+          <li><strong>又贵又慢（字数爆炸）</strong>：200 张表光“说明书”就占掉 3 万～5 万个词元，每次查一个小数字都要重新付这笔输入费，响应时间也拉长好几秒。</li>
+          <li><strong>注意力被无关表冲散，张冠李戴</strong>：150 张无关表堆在中间，大模型极易在长文中间看花眼——想查采购金额，结果抓住了销售订单里的金额字段。</li>
+          <li><strong>晦涩缩写列名全靠猜</strong>：老系统里满地历史缩写（如 <code>f_y_rt</code>、<code>u_cost</code>），不附带中文解释和样例值，模型只能望文生义瞎编列名。</li>
+          <li><strong>库里存的英文代码和人话对不上</strong>：人说“一车间”“加热器漂移”“隆基”，数据库实际存的是 <code>"WS-01"</code>、<code>"ALM_HEATER_DRIFT"</code>、<code>"隆基绿能-西安基地"</code>。照字面写等号永远查出 <strong>0 行空结果</strong>。</li>
+        </ol>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 精准选表全局流转图（静态可点击，先用大白话看懂走向，第 2～3 节再逐环亮正式学名）</span>
+            <span class="tier-pill pill-blue">👆 点击任意节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 1040 245" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-d21-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <!-- 连线 -->
+                <line x1="158" y1="100" x2="188" y2="100" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d21-1)"/>
+                <path d="M 262 140 L 262 180" stroke="#dc2626" stroke-width="2" fill="none" marker-end="url(#arr-d21-1)"/>
+                <text x="270" y="164" font-size="11" fill="#dc2626" font-weight="700">No</text>
+                <line x1="336" y1="100" x2="368" y2="100" stroke="#059669" stroke-width="2" marker-end="url(#arr-d21-1)"/>
+                <text x="342" y="90" font-size="11" fill="#047857" font-weight="700">Yes</text>
+                <line x1="518" y1="100" x2="548" y2="100" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d21-1)"/>
+                <path d="M 622 140 L 622 180" stroke="#d97706" stroke-width="2" fill="none" marker-end="url(#arr-d21-1)"/>
+                <text x="630" y="164" font-size="11" fill="#b45309" font-weight="700">No</text>
+                <path d="M 700 205 L 778 205 L 778 140" stroke="#d97706" stroke-width="2" fill="none" marker-end="url(#arr-d21-1)"/>
+                <line x1="696" y1="100" x2="726" y2="100" stroke="#059669" stroke-width="2" marker-end="url(#arr-d21-1)"/>
+                <text x="701" y="90" font-size="11" fill="#047857" font-weight="700">Yes</text>
+                <line x1="876" y1="100" x2="904" y2="100" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d21-1)"/>
+
+                <g class="svg-node" data-step="n1_q">
+                  <rect x="14" y="62" width="144" height="76" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="86" y="92" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">1. 收到查数提问</text>
+                  <text x="86" y="113" text-anchor="middle" font-size="10.2" fill="#4338ca">例：一车间上月</text>
+                  <text x="86" y="127" text-anchor="middle" font-size="10.2" fill="#4338ca">断线前3炉子与成本</text>
+                </g>
+
+                <g class="svg-node" data-step="n1_clear">
+                  <rect x="190" y="62" width="146" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="263" y="94" text-anchor="middle" font-size="12" font-weight="700" fill="#7c2d12">2. 意图清晰吗？</text>
+                  <text x="263" y="116" text-anchor="middle" font-size="10.2" fill="#c2410c">时间/车间/对象</text>
+                </g>
+
+                <g class="svg-node" data-step="n1_ask">
+                  <rect x="190" y="182" width="146" height="48" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+                  <text x="263" y="210" text-anchor="middle" font-size="11.2" font-weight="700" fill="#991b1b">反问澄清（防瞎猜）</text>
+                </g>
+
+                <g class="svg-node" data-step="n1_ret">
+                  <rect x="370" y="62" width="148" height="76" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="444" y="92" text-anchor="middle" font-size="12" font-weight="700" fill="#0c4a6e">3. 双路初选候选表</text>
+                  <text x="444" y="113" text-anchor="middle" font-size="10.2" fill="#0369a1">关键词 + 语义向量</text>
+                  <text x="444" y="127" text-anchor="middle" font-size="10.2" fill="#0369a1">先挑最像的 4～6 张</text>
+                </g>
+
+                <g class="svg-node" data-step="n1_conn">
+                  <rect x="550" y="62" width="146" height="76" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="623" y="94" text-anchor="middle" font-size="12" font-weight="700" fill="#78350f">4. 表间能连通吗？</text>
+                  <text x="623" y="116" text-anchor="middle" font-size="10.2" fill="#b45309">缺不缺中间桥接表？</text>
+                </g>
+
+                <g class="svg-node" data-step="n1_bridge">
+                  <rect x="550" y="182" width="150" height="48" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+                  <text x="625" y="210" text-anchor="middle" font-size="11.2" font-weight="700" fill="#92400e">顺关联线自动补桥表</text>
+                </g>
+
+                <g class="svg-node" data-step="n1_val">
+                  <rect x="728" y="62" width="148" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="802" y="92" text-anchor="middle" font-size="12" font-weight="700" fill="#064e3b">5. 核对库内真实值</text>
+                  <text x="802" y="113" text-anchor="middle" font-size="10.2" fill="#047857">把人话对齐成</text>
+                  <text x="802" y="127" text-anchor="middle" font-size="10.2" fill="#047857">表里真实代码/全称</text>
+                </g>
+
+                <g class="svg-node" data-step="n1_card">
+                  <rect x="906" y="62" width="120" height="76" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8"/>
+                  <text x="966" y="92" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">6. 精简卡片</text>
+                  <text x="966" y="113" text-anchor="middle" font-size="10" fill="#4338ca">移交下一篇</text>
+                  <text x="966" y="127" text-anchor="middle" font-size="10" fill="#4338ca">配例题生成</text>
+                </g>
+              </svg>
+            </div>
+            <div class="callout info" style="margin:12px 0 0;">
+              <div data-step-detail="n1_q"><strong>1. 收到查数提问：</strong>保留用户原始自然语言问题，同时附上后端鉴权解析出来的用户角色与车间范围，为后面表级权限过滤做准备。</div>
+              <div data-step-detail="n1_clear" style="display:none;"><strong>2. 意图清晰判断：</strong>如果问题连查哪个月、哪个车间都缺失（特别是存在双车间同名炉号时），直接走下方 No 分支反问澄清，避免浪费大模型生成错误统计。</div>
+              <div data-step-detail="n1_ask" style="display:none;"><strong>反问澄清：</strong>宁可多问一句“请问您指的是 WS-01 一车间还是 WS-02 二车间？”，也不要给出看似专业、实则把两车间数据混加的假报表。</div>
+              <div data-step-detail="n1_ret" style="display:none;"><strong>3. 双路初选候选表：</strong>先用关键词路咬住准确英文编号/列名，再用语义路理解口语化说法，两路融合挑出最相关的 4～6 张候选表。</div>
+              <div data-step-detail="n1_conn" style="display:none;"><strong>4. 表间连通性检查：</strong>检查刚才挑出的表能否顺着已知的关联键连成一张网——常见翻车就是命中了两头的表，却漏掉了中间的订单明细表。</div>
+              <div data-step-detail="n1_bridge" style="display:none;"><strong>顺关联线自动补桥表：</strong>按最短路径把夹在中间的桥接表拉进来，同时设总表数上限，防止一拉把全库十几张表全塞进去。</div>
+              <div data-step-detail="n1_val" style="display:none;"><strong>5. 核对库内真实值：</strong>把“隆基”“已结单”“加热器漂移”等口语实体对齐成数据库里实际存储的全称和英文代码，防止查出 0 行。</div>
+              <div data-step-detail="n1_card" style="display:none;"><strong>6. 拼装精简表结构卡片：</strong>输出紧凑的“表名 + 中文释义 + 列类型与样例值 + 关联连线”，直接交给下一篇“检索历史标杆参考题并生成查询语句”。</div>
+            </div>
+          </div>
+        </div>
+
+        <h3>1.2 旧做法 vs 新做法对照</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th>旧做法（全库建表说明硬塞给模型）</th>
+              <th>新做法（精准选表流水线）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>适用表规模</strong></td><td>仅适合 3～5 张玩具小表</td><td>轻松扛住 16～300 张企业业务表</td></tr>
+            <tr><td><strong>每次提问字数消耗</strong></td><td>动辄上万～数万词元</td><td>仅递交 3～6 张相关表，几百～千余词元</td></tr>
+            <tr><td><strong>多表关联表现</strong></td><td>经常漏掉中间桥接明细表，瞎编关联键</td><td>顺着表间关联线自动补齐桥接表</td></tr>
+            <tr><td><strong>过滤条件命中率</strong></td><td>人话缩写与库内代码对不上，常查出 0 行</td><td>提前对齐库内真实样例值与枚举写法</td></tr>
+            <tr><td><strong>排查难度</strong></td><td>错在哪张表无从下手</td><td>分步留痕：哪步选错、漏桥、值不匹配一目了然</td></tr>
+          </tbody>
+        </table>
+
+        <div class="callout warn">
+          <div class="callout-title">前置知识轻重标明</div>
+          <ul style="margin:0;">
+            <li><strong>【必会】</strong>：基础关系型数据库查询（<code>SELECT</code>、<code>JOIN</code>、<code>GROUP BY</code>、<code>ORDER BY</code>、<code>LIMIT</code>）、主键与外键一对多/多对多关系；</li>
+            <li><strong>【了解即可】</strong>：各数据库吐出表结构的系统元数据视图（SQLite 是 <code>sqlite_master</code> 与 <code>PRAGMA</code>，MySQL/Postgres 是 <code>information_schema</code>），用到时查手册即可。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 第二节：目标1 16表建模 -->
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 搭建贴近真实的 Solar-CZ 16 表企业业务库（目标 1 · 30 分）</h2>
+
+        <h3>2.1 新概念四步法：什么叫 Text-to-SQL？</h3>
+        <ul>
+          <li><strong>为什么需要它：</strong>Day 16～18 搭建的文档知识库擅长答“操作步骤”“告警含义”，但遇到“11 月一车间 700 台炉子平均良率是多少”“哪家供应商上季度硅料采购均价最高”，把文档塞进模型不仅找不全记录，模型心算几千行数字也必然算错。</li>
+          <li><strong>大白话定义：</strong>当一个“懂业务库表的翻译官”——把人话翻译成数据库能直接执行的查询语句，让数据库引擎精确完成筛选、关联、求和与排序。</li>
+          <li><strong>极简小例子：</strong>厂长问“一车间有多少台正在运行的炉子？”→ 文档检索可能只捞出 3 条巡检记录报“3 台”；翻译官生成 <code>SELECT COUNT(*) FROM furnaces WHERE workshop_id = 'WS-01' AND status = 'RUNNING';</code>，数据库 2 毫秒算出精确答案 <strong>684 台</strong>。</li>
+          <li><strong>正式学名：</strong>将自然语言转化为结构化查询语言（SQL）并取数的技术链路，叫做 <strong><code>Text-to-SQL</code></strong>（亦称 <code>NL2SQL</code>）。</li>
+        </ul>
+
+        <h3>2.2 Solar-CZ AI Hub：16 张模拟企业业务表全景蓝图</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>业务域</th>
+              <th>表名</th>
+              <th>业务含义</th>
+              <th>核心字段与外键</th>
+              <th>刻意还原的工程真实点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td rowspan="5"><strong>生产制造<br/>（5 张）</strong></td><td><code>workshops</code></td><td>车间主表</td><td><code>workshop_id</code>(PK)、<code>workshop_name</code></td><td><code>WS-01 / WS-02</code>，对齐文档权限</td></tr>
+            <tr><td><code>furnaces</code></td><td>单晶炉台账</td><td><code>furnace_id</code>(PK)、<code>workshop_id</code>(FK)、<code>furnace_code</code>、<code>status</code>、<code>is_trial</code></td><td><strong>双车间重名陷阱</strong>：<code>UNIQUE(workshop_id, furnace_code)</code></td></tr>
+            <tr><td><code>crystal_batches</code></td><td>拉晶批次记录</td><td><code>batch_id</code>(PK)、<code>furnace_id</code>(FK)、<code>input_kg</code>、<code>good_ingot_kg</code>、<code>break_count</code>、<code>run_hours</code>、<code>batch_date</code></td><td>良率按重量比；须过滤试产炉</td></tr>
+            <tr><td><code>furnace_alarms</code></td><td>设备告警记录</td><td><code>alarm_id</code>(PK)、<code>furnace_id</code>(FK)、<code>alarm_code</code>、<code>severity</code>、<code>raised_at</code>、<code>resolved_at</code></td><td>英文码值如 <code>ALM_HEATER_DRIFT</code></td></tr>
+            <tr><td><code>maintenance_orders</code></td><td>维修工单</td><td><code>order_id</code>(PK)、<code>furnace_id</code>(FK)、<code>alarm_id</code>(FK)、<code>assignee_id</code>(FK)、<code>repair_cost</code>、<code>status</code></td><td>状态存 <code>'CLOSED'/'OPEN'</code></td></tr>
+            <tr><td rowspan="4"><strong>供应链库存<br/>（4 张）</strong></td><td><code>suppliers</code></td><td>供应商主表</td><td><code>supplier_id</code>(PK)、<code>supplier_name</code>、<code>category</code></td><td>全称带基地后缀</td></tr>
+            <tr><td><code>materials</code></td><td>物料主数据</td><td><code>material_id</code>(PK)、<code>material_code</code>、<code>material_name</code>、<code>spec</code>、<code>unit</code></td><td>硅料/坩埚/210mm 硅棒/热场</td></tr>
+            <tr><td><code>inventory_stock</code></td><td>分车间库存余额</td><td><code>stock_id</code>(PK)、<code>workshop_id</code>(FK)、<code>material_id</code>(FK)、<code>qty</code>、<code>updated_at</code></td><td>库存快照需带车间维度</td></tr>
+            <tr><td><code>purchase_orders</code></td><td>采购订单明细</td><td><code>po_id</code>(PK)、<code>supplier_id</code>(FK)、<code>material_id</code>(FK)、<code>workshop_id</code>(FK)、<code>qty</code>、<code>unit_price</code>、<code>po_date</code></td><td>金额列易与销售订单混淆</td></tr>
+            <tr><td rowspan="3"><strong>销售订单<br/>（3 张）</strong></td><td><code>customers</code></td><td>下游客户主表</td><td><code>customer_id</code>(PK)、<code>customer_name</code>、<code>city</code>、<code>tier</code></td><td>如“隆基绿能-西安基地”</td></tr>
+            <tr><td><code>sales_orders</code></td><td>销售订单主表</td><td><code>so_id</code>(PK)、<code>customer_id</code>(FK)、<code>order_date</code>、<code>status</code>、<code>total_amount_tax</code></td><td><strong>桥接主表</strong>；区分含税/未税</td></tr>
+            <tr><td><code>sales_order_items</code></td><td>销售订单明细</td><td><code>item_id</code>(PK)、<code>so_id</code>(FK)、<code>material_id</code>(FK)、<code>qty</code>、<code>net_unit_price</code></td><td><strong>桥接明细表</strong>，连订单与硅棒</td></tr>
+            <tr><td rowspan="4"><strong>组织财务<br/>（4 张）</strong></td><td><code>departments</code></td><td>部门组织表</td><td><code>dept_id</code>(PK)、<code>dept_name</code>、<code>parent_dept_id</code></td><td>部门层级自关联</td></tr>
+            <tr><td><code>employees</code></td><td>员工/班组长表</td><td><code>emp_id</code>(PK)、<code>emp_name</code>、<code>dept_id</code>(FK)、<code>workshop_id</code>(FK)、<code>role_title</code></td><td>关联工单负责人与排班</td></tr>
+            <tr><td><code>cost_ledgers</code></td><td>车间成本台账</td><td><code>ledger_id</code>(PK)、<code>workshop_id</code>(FK)、<code>period_month</code>、<code>cost_type</code>、<code>amount</code>、<code>is_confidential</code></td><td><strong>敏感财务表</strong>（Day 22 隔离伏笔）</td></tr>
+            <tr><td><code>shift_schedules</code></td><td>排班记录</td><td><code>shift_id</code>(PK)、<code>emp_id</code>(FK)、<code>furnace_id</code>(FK)、<code>shift_date</code>、<code>shift_code</code></td><td>员工与炉台多对多桥接</td></tr>
+          </tbody>
+        </table>
+
+        <p><strong>故意还原的企业 4 类“真实脏坑”：</strong>① 双车间同名炉号 <code>A001</code>（呼应 Day 2 蓝图，不加车间必混查）；② 主从与多对多桥接表；③ 英文枚举码值与口语脱节；④ 跨表同名列（多表均有 <code>status</code>，不写表别名前缀直接报歧义错误）。</p>
+
+        <h3>2.3 数据库结构自省（已在本机 SQLite 3.49.1 实跑核验）</h3>
+        <p>切忌“一遍建库、一遍手写复制表结构进 Prompt”。直接让数据库自己吐出表、列与外键关系：</p>
+        <div class="code-wrap">
+          <div class="code-header"><span>Python · SQLite 元数据自省最小实跑示例</span><button class="copy-btn" type="button">复制代码</button></div>
+          <pre><code data-lang="python">import sqlite3
+
+conn = sqlite3.connect(":memory:")
+conn.execute("PRAGMA foreign_keys = ON")
+conn.execute("CREATE TABLE workshops (workshop_id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+conn.execute(
+    "CREATE TABLE furnaces ("
+    "furnace_id INTEGER PRIMARY KEY, "
+    "workshop_id TEXT NOT NULL, "
+    "furnace_code TEXT NOT NULL, "
+    "UNIQUE(workshop_id, furnace_code), "
+    "FOREIGN KEY(workshop_id) REFERENCES workshops(workshop_id))"
+)
+print("tables:", conn.execute("SELECT name, sql FROM sqlite_master WHERE type='table'").fetchall())
+print("fks:", conn.execute("PRAGMA foreign_key_list(furnaces)").fetchall())
+print("cols:", conn.execute("PRAGMA table_info(furnaces)").fetchall())</code></pre>
+        </div>
+        <div class="callout success">
+          <div class="callout-title">✅ 本机实跑输出</div>
+          <p style="margin:0;font-family:var(--font-mono);font-size:0.86rem;">
+            tables: [('workshops', 'CREATE TABLE workshops (workshop_id TEXT PRIMARY KEY, name TEXT NOT NULL)'), ('furnaces', 'CREATE TABLE furnaces (furnace_id INTEGER PRIMARY KEY, workshop_id TEXT NOT NULL, furnace_code TEXT NOT NULL, UNIQUE(workshop_id, furnace_code), FOREIGN KEY(workshop_id) REFERENCES workshops(workshop_id))')]<br/>
+            fks: [(0, 0, 'workshops', 'workshop_id', 'workshop_id', 'NO ACTION', 'NO ACTION', 'NONE')]<br/>
+            cols: [(0, 'furnace_id', 'INTEGER', 0, None, 1), (1, 'workshop_id', 'TEXT', 1, None, 0), (2, 'furnace_code', 'TEXT', 1, None, 0)]
+          </p>
+        </div>
+      </section>
+
+      <!-- 第三节：目标2 Schema Linking -->
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 精准选表 4 大核心机制（目标 2 · 50 分）</h2>
+
+        <h3>3.1 精简表结构卡片：DDL、Schema 与 M-Schema</h3>
+        <p><strong>为什么需要：</strong>原始建表语句带着大量 <code>CONSTRAINT</code>、<code>NOT NULL</code>，却没有列的中文意思和样例值。<strong>大白话：</strong>把建表语句翻译瘦身成一张给大模型看的结构化小卡片。<strong>前后对比（Token 直省约 40%）：</strong></p>
+        <div class="code-wrap">
+          <div class="code-header"><span>对比 · 原始 DDL（约 120 词元，缺中文含义与样例值） vs M-Schema（约 72 词元）</span><button class="copy-btn" type="button">复制代码</button></div>
+          <pre><code data-lang="bash"># 原始 DDL（冗长且模型不知道 workshop_id / status 的真实枚举值）
+CREATE TABLE furnaces (
+  furnace_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  workshop_id TEXT NOT NULL,
+  furnace_code TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'RUNNING',
+  is_trial INTEGER NOT NULL DEFAULT 0,
+  CONSTRAINT uq_ws_code UNIQUE (workshop_id, furnace_code),
+  CONSTRAINT fk_furnace_ws FOREIGN KEY (workshop_id) REFERENCES workshops(workshop_id)
+);
+
+# M-Schema 精简卡片（业务释义 + 类型 + 中文注释 + Examples 真实样例值）
+【Table】furnaces（单晶炉台账；注意：两车间存在同名炉号，查单炉须带 workshop_id）
+  - furnace_id (INTEGER, PK): 炉台全局唯一ID
+  - workshop_id (TEXT, FK->workshops.workshop_id): 车间编码 | Examples: ['WS-01', 'WS-02']
+  - furnace_code (TEXT): 车间内炉号 | Examples: ['A001', 'A002', 'B018']
+  - status (TEXT): 运行状态 | Examples: ['RUNNING', 'MAINTENANCE', 'STOPPED']
+  - is_trial (INTEGER): 是否试产炉(0=量产,1=试产) | Examples: [0, 1]</code></pre>
+        </div>
+        <p>正式学名：建表/改表语句叫 <strong><code>DDL</code></strong>，库表结构整体描述叫 <strong><code>Schema</code></strong>，上面这种带业务注释和样例值的紧凑表示叫 <strong><code>M-Schema</code></strong>。</p>
+
+        <h3>3.2 语义选表与列剪枝：Schema Linking</h3>
+        <p>把每张表的“表名 + 中文用途 + 列说明 + 常见问法”做成表级语义卡存入检索库。回忆 <strong>Day 17</strong> 的混合检索：问“上个月 <code>ALM_HEATER_DRIFT</code> 告警对应的维修花费”时，<strong>向量路</strong>理解“维修花费”捞出 <code>maintenance_orders</code>，<strong>BM25 关键词路</strong>咬住 <code>ALM_HEATER_DRIFT</code> 捞出 <code>furnace_alarms</code>，<strong>RRF 融合</strong>稳稳排前二。这个把自然语言映射到表名和列名的过程叫 <strong><code>Schema Linking</code></strong>。</p>
+        <div class="code-wrap">
+          <div class="code-header"><span>Python · Qdrant 1.20.1 query_points 检索表级语义卡（本机实跑输出：furnaces, 0.9948）</span><button class="copy-btn" type="button">复制代码</button></div>
+          <pre><code data-lang="python">from qdrant_client import QdrantClient, models
+
+qc = QdrantClient(":memory:")
+qc.create_collection(
+    collection_name="schema_cards",
+    vectors_config=models.VectorParams(size=4, distance=models.Distance.COSINE),
+)
+qc.upsert(
+    collection_name="schema_cards",
+    points=[
+        models.PointStruct(
+            id=1,
+            vector=[1.0, 0.0, 0.0, 0.0],
+            payload={"table_name": "furnaces", "domain": "production"},
+        )
+    ],
+)
+res = qc.query_points(collection_name="schema_cards", query=[0.98, 0.1, 0.0, 0.0], limit=1)
+print("qdrant_hit:", [(p.payload["table_name"], round(p.score, 4)) for p in res.points])</code></pre>
+        </div>
+        <div class="callout info">
+          <div class="callout-title">工程提醒：什么时候才做“列剪枝”？</div>
+          <p style="margin:0;">每张表只有 5～15 列时，<strong>保留全列更稳</strong>，省不了几个 Token 却极易误剪 <code>JOIN</code> 键或 <code>is_trial</code> 等关键过滤列。只有遇到 50～200 列的数仓超级大宽表时才做列剪枝，且主键、外键、常用时间与状态列永远免疫剪枝。</p>
+        </div>
+
+        <h3>3.3 外键 1 跳补全：FK 1-Hop Expansion</h3>
+        <p><strong>极简例子：</strong>提问“买过 210mm 硅棒的客户都在哪些城市？”语义检索只命中了 <code>customers</code>（含城市）和 <code>materials</code>（含 210mm 硅棒），却漏掉了中间没有任何业务热词的桥接表 <code>sales_orders</code> 与 <code>sales_order_items</code>。把所有外键关系建成一张无向邻接表，在初选表之间做 <strong>最短路径 / 1～2 跳补桥</strong>（并设总表数上限，如最多 8 张，防止碰到 <code>workshops</code> 枢纽表一下拉全库），模型就能稳稳写出正确的多表 <code>JOIN</code>。正式学名为 <strong><code>FK 1-Hop Expansion</code></strong>。</p>
+
+        <h3>3.4 实体值对齐：Cell Value Retrieval</h3>
+        <p><strong>极简例子：</strong>用户问“隆基上个月买了多少”，而 <code>customers.customer_name</code> 存的是 <code>"隆基绿能-西安基地"</code>。若模型直接写 <code>WHERE customer_name = '隆基'</code> 就返回 0 行。工程上按两档低成本落地：</p>
+        <ul>
+          <li><strong>低基数枚举列（&lt; 20 个不同值）</strong>：如 <code>workshop_id</code>、<code>status</code>、<code>alarm_code</code>，直接把全部合法值塞进 <code>M-Schema</code> 的 <code>Examples</code>；</li>
+          <li><strong>高基数名称列（客户/供应商/物料/员工）</strong>：只给去重后的主数据字典建轻量倒排/模糊匹配索引，查出候选真实拼写喂给模型（正式学名 <strong><code>Cell Value Retrieval</code></strong>）。</li>
+        </ul>
+        <p><em>呼应 Day 19：</em>在 <code>schema_cards</code> 集合上同样挂上 <code>clearance_rank</code> / <code>allowed_roles</code> Payload 标签，普通工艺员在选表阶段就看不到财务敏感表 <code>cost_ledgers</code>，把权限防线提前到选表第一步。</p>
+      </section>
+
+      <!-- 第四节：代码待解锁区 + 自测 -->
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 【⏳ 代码待解锁区】与巩固自测</h2>
+
+        <div class="unlock-box">
+          <div style="font-weight:800;font-size:1.05rem;color:var(--text-strong);">⏳ 代码待解锁区（阶段一纯教学 · 暂不写入 stage2_code）</div>
+          <ul style="margin:10px 0 4px;">
+            <li><strong>模块职责：</strong>在 <code>stage2_code/src/solar_cz_ai/sql_engine/</code> 下实现 <code>demo_db.py</code>（16 表光伏业务库初始化、区分度模拟数据与元数据自省导出）及 <code>schema_linker.py</code>（<code>BM25 + 向量 + RRF</code> 混合选表、<code>FK</code> 桥接补全、实体值对齐与 <code>M-Schema</code> 渲染）。</li>
+            <li><strong>输入：</strong>SQLite 数据库路径 + 用户自然语言查数提问 + 后端鉴权可信权限上下文（最高密级与允许车间）。</li>
+            <li><strong>输出：</strong>结构化 <code>SchemaLinkResult</code>（初选表、桥接表、对齐候选值、精简 <code>M-Schema</code> 文本与追踪日志）及覆盖桥表补全、简称对齐、财务表权限隐藏的 <code>pytest</code> 单测。</li>
+          </ul>
+          <button class="unlock-btn" type="button" data-copy-prompt="生成 Day 21 代码">📋 一键复制：触发生成本课代码</button>
+        </div>
+
+        <h3>巩固自测（2 道选择题 + 2 道思考题）</h3>
+        <div class="quiz-card">
+          <div class="quiz-q">自测 1：为什么在百表大库场景中，给 Schema Linking 加上 BM25 + 向量混合检索比单纯用向量检索更稳？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 因为 BM25 可以自动执行 SQL 的 JOIN 运算</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 因为提问常含精确表名缩写、告警编码（如 ALM_HEATER_DRIFT）或物料编号，关键词路咬住字符、语义路理解同义说法</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 因为向量检索不支持超过 10 张表的数据库</button>
+          </div>
+          <div class="quiz-explain">解析：与 Day 17 混合检索同理，编码与专有名词靠 BM25 精准命中，口语描述靠向量语义命中，双路 RRF 融合最稳。</div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">自测 2：用户问“买过 210mm 硅棒的客户都在哪些城市”，系统初选出 customers 和 materials 却漏掉 sales_orders 与 sales_order_items，最稳的根治办法是？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 每次查询把全库 200 张表 DDL 全部塞进 Prompt</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 把外键关系建成邻接图，在初选表之间做受上限保护的最短路径 / 1～2 跳桥接补全</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 把 Temperature 调到 1.5 让模型更有创造力地猜表名</button>
+          </div>
+          <div class="quiz-explain">解析：全库硬塞会 Token 爆炸和注意力分散；调高温度只会加速瞎编；外键图补全才是确定性解法。</div>
+        </div>
+
+        <details class="tier-lookup" style="margin-top:14px;margin-bottom:10px;">
+          <summary><strong>思考题 1：</strong><code>workshops</code> 几乎被所有表的外键指向，如果无限制做无向 1 跳全展开会发生什么？加哪两条规则管住它？</summary>
+          <div class="tier-lookup-body">会瞬间把全库 16 张表（甚至百表大库里 80% 的表）全部拉进上下文，选表彻底失效。工程上通常：① 只沿着“初选表对之间的<strong>最短路径</strong>”补桥，而不是发散展开所有邻居；② 对出度极高的枢纽表（如 <code>workshops</code> / <code>departments</code>）降权不作为发散源，并设硬上限（如总表数 ≤ 8）。</div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>思考题 2：</strong>遇到老旧遗留 ERP 压根没写物理 <code>FOREIGN KEY</code> 约束，桥接补全怎么退化落地？</summary>
+          <div class="tier-lookup-body">① 人工/半自动维护一份 JSON/YAML 业务关系清单（外键边表）；② 从历史生产 SQL 日志、报表模板与 ORM 实体定义中用 SQL 解析器离线挖掘高频 <code>JOIN ON</code> 条件自动补边；③ 结合同名 <code>*_id</code> 规则做低置信度候选提示并由人工复核入库。</div>
+        </details>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="../day19/00_supplement_hnsw_and_payload_index.html">← 回看：Day 19 伴读补课</a>
+        <a class="footer-btn" href="./02_few_shot_sql_and_architecture_selection.html">继续读：02 黄金例题库与选型实账 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    document.querySelectorAll("[data-copy-prompt]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy-prompt");
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          const old = btn.textContent;
+          btn.textContent = "已复制「" + text + "」✓";
+          setTimeout(() => { btn.textContent = old; }, 2000);
+        } catch (_err) {
+          btn.textContent = "请手动回复：" + text;
+        }
+      });
+    });
+  </script>
+</body>
+</html>

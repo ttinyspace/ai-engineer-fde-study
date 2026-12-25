@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 22｜02 报错自修复闭环、主流安全方案选型与生产防护实账</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .unlock-box {
+      border: 1.5px dashed var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 50%, var(--card));
+      border-radius: var(--radius);
+      padding: 18px 22px;
+      margin: 16px 0;
+    }
+    .unlock-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.92rem;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .unlock-btn:hover {
+      opacity: 0.92;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day21/02_few_shot_sql_and_architecture_selection.html">Day 21·02 例题与选型</a>
+        <a class="nav-pill" href="./01_sql_ast_guard_and_row_level_security.html">Day 22·01 安全拦截与行级权限</a>
+        <a class="nav-pill active" href="./02_sql_self_healing_and_production_selection.html">Day 22·02 自修复与方案选型</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 22（目标 3 · 20 分 + 选型实账 · 【实战级】）</span>
+        </div>
+        <h1>SQL 跑报错了怎么办？报错自修复闭环、主流安全方案选型与生产防护实账</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">📖 阶段一：原理与架构讲义（代码待学完后按需触发实跑生成）</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本机环境 <strong><code>Python 3.12.10</code></strong>、<strong><code>SQLite 3.49.1</code></strong>、<strong><code>qdrant-client 1.20.1</code></strong>、<strong><code>pydantic 2.14.4</code></strong>、<strong><code>openai 3.62.2</code></strong>；文中开源库协议与版本已核对公开官方仓库与 PyPI 摘要（<code>sqlglot</code> MIT / PyPI 最新 <code>30.41.0</code>、<code>sqlparse</code> BSD-3-Clause、<code>sqloxide</code> MIT / <code>sqlparser-rs</code> Apache-2.0、PostgreSQL 原生 <code>RLS</code> 与 <code>SET LOCAL statement_timeout</code>、MySQL <code>max_execution_time</code>）。<br/>
+            <strong>⏳ 待对齐：</strong><code>sqlglot</code> 当前<strong>未安装</strong>在本机 <code>.venv</code>；自修复执行器（错误分诊器 + 脱敏修复 Prompt + 上限 2 次循环）与真实大模型自修复成功率实测待触发阶段二后再安装并实跑回填。
+          </p>
+        </div>
+        <p class="hero-lead">
+          即使 SQL 100% 安全合规，真丢进数据库跑时也难免碰上列名歧义、方言函数错或聚合漏列。本篇教你搭一套“先分诊、限 2 次、修完必重过安检门”的报错自修复闭环，并横评 4 大主流解析与安全方案的协议合规与硬件延迟账本。
+        </p>
+        <div class="meta-row">
+          <span>🗂️ 同名笔记：<a href="./02_sql_self_healing_and_production_selection.md">02_sql_self_healing_and_production_selection.md</a></span>
+          <span>⏮️ 上一篇：<a href="./01_sql_ast_guard_and_row_level_security.html">← 语法树安全拦截与行级权限</a></span>
+        </div>
+      </section>
+
+      <!-- 第一节：纯大白话，零偷跑 -->
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 从“一报错就死翘翘或无限烧钱”看懂自修复闭环的全局流程</h2>
+
+        <h3>1.1 上线后最常碰到的 3 个执行报错翻车现场</h3>
+        <ol>
+          <li><strong>列名歧义或拼写差一个字符</strong>：<code>furnaces</code> 与 <code>maintenance_orders</code> 都有 <code>status</code> 列，模型少写表别名，数据库直接报 <code>ambiguous column name: status</code>——离正确只差 2 个字符！</li>
+          <li><strong>方言函数张冠李戴</strong>：模型把 MySQL 的 <code>DATE_FORMAT</code> / <code>DATE_SUB</code> 塞进 SQLite 或 PostgreSQL 库里，当场语法失败。</li>
+          <li><strong>不加区分地盲目重试</strong>：碰到“权限被拒”或“查询超时”也傻傻让模型重试，要么反复试探越权，要么删掉关键条件凑出假数字，还烧光预算甚至拖垮数据库。</li>
+        </ol>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 报错自修复闭环全局流转图（静态可点击，重点盯紧“分诊拒绝”与“修完重回安检门”两条红线）</span>
+            <span class="tier-pill pill-blue">👆 点击任意节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 1040 255" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-d22-2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="146" y1="88" x2="176" y2="88" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d22-2)"/>
+                <line x1="306" y1="88" x2="342" y2="88" stroke="#059669" stroke-width="2" marker-end="url(#arr-d22-2)"/>
+                <text x="312" y="78" font-size="11" fill="#047857" font-weight="700">Yes</text>
+
+                <path d="M 241 126 L 241 176" stroke="#d97706" stroke-width="2" fill="none" marker-end="url(#arr-d22-2)"/>
+                <text x="249" y="156" font-size="11" fill="#b45309" font-weight="700">No</text>
+
+                <line x1="320" y1="206" x2="356" y2="206" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-d22-2)"/>
+                <text x="326" y="196" font-size="10.5" fill="#dc2626" font-weight="700">No</text>
+
+                <path d="M 480 88 L 520 88" stroke="#059669" stroke-width="2" fill="none" marker-end="url(#arr-d22-2)"/>
+                <text x="488" y="78" font-size="10.5" fill="#047857" font-weight="700">有数据</text>
+
+                <path d="M 411 126 L 411 148 L 690 148 L 690 126" stroke="#64748b" stroke-width="1.6" stroke-dasharray="5,4" fill="none" marker-end="url(#arr-d22-2)"/>
+                <text x="530" y="142" font-size="10" fill="#475569">0 行：诚实提示，不瞎改</text>
+
+                <line x1="241" y1="234" x2="241" y2="246" stroke="none"/>
+                <path d="M 320 218 L 535 218" stroke="#059669" stroke-width="2" fill="none" marker-end="url(#arr-d22-2)"/>
+                <text x="498" y="212" font-size="10.5" fill="#047857" font-weight="700">Yes</text>
+
+                <line x1="675" y1="206" x2="710" y2="206" stroke="#059669" stroke-width="2" marker-end="url(#arr-d22-2)"/>
+                <text x="680" y="196" font-size="10.5" fill="#047857" font-weight="700">Yes</text>
+
+                <line x1="858" y1="206" x2="888" y2="206" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d22-2)"/>
+                <path d="M 956 176 L 956 36 L 79 36 L 79 50" stroke="#4f46e5" stroke-width="2" fill="none" marker-end="url(#arr-d22-2)"/>
+                <text x="515" y="28" text-anchor="middle" font-size="10.5" fill="#4338ca" font-weight="700">修完必须重回第 1 篇安检门（只读校验 + 权限注入）再执行！</text>
+
+                <g class="svg-node" data-step="h2_ex">
+                  <rect x="12" y="52" width="134" height="74" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="79" y="84" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">1. 执行查询</text>
+                  <text x="79" y="105" text-anchor="middle" font-size="10.2" fill="#4338ca">已经过安全改写</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_ok">
+                  <rect x="178" y="52" width="128" height="74" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="242" y="84" text-anchor="middle" font-size="12" font-weight="700" fill="#7c2d12">2. 成功？</text>
+                  <text x="242" y="105" text-anchor="middle" font-size="10.2" fill="#c2410c">无数据库报错</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_emp">
+                  <rect x="344" y="52" width="136" height="74" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="412" y="84" text-anchor="middle" font-size="12" font-weight="700" fill="#0c4a6e">3. 空结果？</text>
+                  <text x="412" y="105" text-anchor="middle" font-size="10.2" fill="#0369a1">区分真无数据</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_out">
+                  <rect x="522" y="52" width="150" height="74" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="597" y="82" text-anchor="middle" font-size="11.5" font-weight="700" fill="#064e3b">截断脱敏后返回</text>
+                  <text x="597" y="103" text-anchor="middle" font-size="10" fill="#047857">全量走表格，前 N 行总结</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_hint">
+                  <rect x="690" y="52" width="144" height="74" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="1.6"/>
+                  <text x="762" y="82" text-anchor="middle" font-size="11.5" font-weight="700" fill="#334155">友好告知 0 行</text>
+                  <text x="762" y="103" text-anchor="middle" font-size="10" fill="#475569">提示核对车间/时间</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_tri">
+                  <rect x="164" y="178" width="156" height="58" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="242" y="203" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">4. 可修写法错吗？</text>
+                  <text x="242" y="222" text-anchor="middle" font-size="9.8" fill="#b45309">安全/权限/超时→No</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_fail">
+                  <rect x="358" y="178" width="136" height="58" rx="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+                  <text x="426" y="203" text-anchor="middle" font-size="11.2" font-weight="700" fill="#991b1b">立刻熔断审计</text>
+                  <text x="426" y="222" text-anchor="middle" font-size="9.8" fill="#b91c1c">绝不送回模型重试</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_lim">
+                  <rect x="537" y="178" width="138" height="58" rx="9" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="606" y="203" text-anchor="middle" font-size="11.5" font-weight="700" fill="#7c2d12">5. 重试 &lt; 2 次？</text>
+                  <text x="606" y="222" text-anchor="middle" font-size="9.8" fill="#c2410c">超限优雅降级澄清</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_fix">
+                  <rect x="712" y="178" width="146" height="58" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="785" y="203" text-anchor="middle" font-size="11.5" font-weight="700" fill="#0c4a6e">6. 脱敏报错并修复</text>
+                  <text x="785" y="222" text-anchor="middle" font-size="9.8" fill="#0369a1">温度=0 + 错题轨迹</text>
+                </g>
+
+                <g class="svg-node" data-step="h2_re">
+                  <rect x="890" y="178" width="134" height="58" rx="9" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8"/>
+                  <text x="957" y="203" text-anchor="middle" font-size="11.2" font-weight="700" fill="#312e81">7. 重过安检门</text>
+                  <text x="957" y="222" text-anchor="middle" font-size="9.8" fill="#4338ca">只读 + 行级权限</text>
+                </g>
+              </svg>
+            </div>
+            <div class="callout info" style="margin:12px 0 0;">
+              <div data-step-detail="h2_ex"><strong>1. 执行查询：</strong>这里执行的永远是经过上一篇只读校验与行级权限注入后的规范 SQL。</div>
+              <div data-step-detail="h2_ok" style="display:none;"><strong>2. 是否执行成功：</strong>成功则进入结果检查分支；抛出异常则进入第 4 步错误分诊。</div>
+              <div data-step-detail="h2_emp" style="display:none;"><strong>3. 空结果判断：</strong>0 行不代表报错，切忌强逼模型瞎改过滤条件“凑”数字。</div>
+              <div data-step-detail="h2_out" style="display:none;"><strong>截断脱敏后返回：</strong>全量受限结果给前端表格，仅前 20～50 行经脱敏和 XML 隔离标签送回模型写摘要。</div>
+              <div data-step-detail="h2_hint" style="display:none;"><strong>友好告知 0 行：</strong>明确提示未查到符合条件的记录，并建议核对时间范围、车间或客户全称。</div>
+              <div data-step-detail="h2_tri" style="display:none;"><strong>4. 错误分诊：</strong>只允许列名错、歧义、方言函数错、聚合漏列进入修复；安全拒、权限拒、超时和断网一律走熔断分支。</div>
+              <div data-step-detail="h2_fail" style="display:none;"><strong>立刻熔断审计：</strong>防止模型不断试探绕过安全规则，也防止慢查询连续重打把生产数据库拖垮。</div>
+              <div data-step-detail="h2_lim" style="display:none;"><strong>5. 重试次数上限：</strong>最多重试 2 次（总计最多 3 次执行）；超限则优雅降级，请用户澄清问题口径。</div>
+              <div data-step-detail="h2_fix" style="display:none;"><strong>6. 报错脱敏清洗 + 定点修复：</strong>剥离连接串、IP、磁盘路径与内部注入条件，带上精简表结构与上一轮失败轨迹，锁死温度为 0。</div>
+              <div data-step-detail="h2_re" style="display:none;"><strong>7. 强制重回安检门：</strong>修复产出的每一条新 SQL 绝不能抄近道直连数据库，必须 100% 重走第一篇的只读校验与行级权限注入！</div>
+            </div>
+          </div>
+        </div>
+
+        <h3>1.2 旧做法 vs 新做法对照</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th>旧做法（报错直接抛堆栈 / 无限循环瞎重试）</th>
+              <th>新做法（错误分诊 + 上限 2 次 + 修复必重过安检门）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>用户体感</strong></td><td>碰上小拼写错就红屏报错</td><td>1～2 秒内静默修好并返回精确结果</td></tr>
+            <tr><td><strong>安全边界</strong></td><td>修复输出若跳过安检门直接跑，等于亲手开后门</td><td>每轮新 SQL 100% 重过只读校验与权限注入</td></tr>
+            <tr><td><strong>遇到越权/超时</strong></td><td>反复撞墙，连环重打拖垮库</td><td>分诊器立刻熔断，守住底线</td></tr>
+            <tr><td><strong>账单与延迟</strong></td><td>死循环烧穿预算、前端转圈超时</td><td>最多重试 2 次，成本与耗时封顶</td></tr>
+            <tr><td><strong>0 行空结果</strong></td><td>逼模型乱改条件凑假数字</td><td>诚实告知无记录并引导核对口径</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 第二节：目标3 自修复闭环 -->
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 报错自修复闭环与 4 条生产红线（目标 3 · 20 分）</h2>
+
+        <h3>2.1 新概念四步法：Execution-Guided Self-Correction</h3>
+        <ul>
+          <li><strong>为什么需要它：</strong>大模型写第一版 SQL 属于“盲写”，没真进库试跑过，偶尔会漏表别名或混用方言函数。把真实数据库报出来的错因当“批改红笔”递回去，绝大多数小毛病 1 轮即可修好。</li>
+          <li><strong>大白话定义：</strong>提交作业 → 看真实数据库批改报错 → 对着红笔定点订正 → 再重新过安检提交的有界纠错循环。</li>
+          <li><strong>极简 2 轮案例：</strong>查一车间 <code>A001</code> 炉状态及维修单状态时，模型初版写了 <code>SELECT f.furnace_code, status FROM furnaces f JOIN maintenance_orders m ...</code> → 报错 <code>ambiguous column name: status</code> → 分诊为 <code>REPAIRABLE_SCHEMA</code> → 回传精简表结构、错 SQL 与清洗后错因（<code>Temperature=0</code>）→ 第 2 轮定点改为 <code>f.status AS furnace_status, m.status AS order_status</code> → <strong>重过第一篇安检与 <code>WS-01</code> 过滤</strong> → 执行通过！</li>
+          <li><strong>正式学名：</strong>这套机制叫 <strong><code>Execution-Guided Self-Correction</code>（执行反馈引导的 SQL 自修复）</strong>。工业界普遍把重试上限卡死在 <strong><code>max_retries = 2</code></strong>（共最多 3 次执行）——超过 2 轮通常不是手误，而是选错表或口径歧义。</li>
+        </ul>
+
+        <h3>2.2 错误分诊矩阵</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>报错类别</th>
+              <th>典型报错示例</th>
+              <th>允许自修复？</th>
+              <th>工程处理动作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>语法 / 拼写错</strong></td><td><code>syntax error</code>、<code>no such column</code>、<code>no such table</code></td><td>✅ 允许</td><td>清洗报错后送回模型修（上限 2 次）</td></tr>
+            <tr><td><strong>列名歧义</strong></td><td><code>ambiguous column name: status</code></td><td>✅ 允许</td><td>附表结构卡片提醒补全表别名</td></tr>
+            <tr><td><strong>方言函数不兼容</strong></td><td><code>no such function: DATE_FORMAT</code></td><td>✅ 允许</td><td>明确告知目标方言（如 SQLite 用 <code>strftime</code>）</td></tr>
+            <tr><td><strong>聚合 / 类型不匹配</strong></td><td><code>GROUP BY</code> 漏列、类型转换报错</td><td>✅ 允许</td><td>提示核对分组列与列类型</td></tr>
+            <tr><td><strong>安全策略拒绝</strong></td><td><code>MULTI_STATEMENT</code>、<code>NON_READONLY_NODE</code>、<code>TABLE_FORBIDDEN</code></td><td>❌ 严禁</td><td>立刻熔断 + 审计告警</td></tr>
+            <tr><td><strong>数据库权限拒绝</strong></td><td><code>access to sqlite_master is prohibited</code></td><td>❌ 严禁</td><td>立刻熔断 + 返回无权提示</td></tr>
+            <tr><td><strong>查询执行超时</strong></td><td><code>interrupted</code>、<code>statement timeout</code></td><td>❌ 严禁</td><td>立刻熔断（防删条件凑速度或重打慢查询雪崩）</td></tr>
+            <tr><td><strong>连接 / 网络故障</strong></td><td>超时、只读从库重启、认证失败</td><td>❌ 严禁</td><td>基础服务告警降级</td></tr>
+            <tr><td><strong>成功但 0 行</strong></td><td>查询合法、返回空数组</td><td>⚠️ 不盲改</td><td>提示核对日期/车间/名称对齐，绝不编数据</td></tr>
+          </tbody>
+        </table>
+
+        <h3>2.3 自修复的 4 条生产安全红线</h3>
+        <ol>
+          <li><strong>每一轮修复 SQL 必须 100% 重过第一篇的安全门：</strong>防第 2 轮修复顺手吐出越权表或危险节点。</li>
+          <li><strong>回传模型的报错必须先脱敏清洗：</strong>剥离连接串、内网 IP、磁盘路径和内部注入的过滤细节，只留精简错因（截断至约 300 字符）。</li>
+          <li><strong>携带历史错题轨迹 + <code>Temperature = 0</code>：</strong>防止修好 A 错 B、修好 B 又变回 A 的原地横跳。</li>
+          <li><strong>结果回传模型汇总前“截断 + PII 脱敏 + XML 隔离”：</strong>全量给前端表格，前 20～50 行经脱敏与 XML 标签隔离（呼应 <strong>Day 8</strong>）后给模型写摘要，防数据库备注字段里藏“间接提示词注入”。</li>
+        </ol>
+      </section>
+
+      <!-- 第三节：P1 选型与算力账本 -->
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 企业真实分工、4 大主流方案对比与算力延迟实账</h2>
+
+        <h3>3.1 企业真实分工（绝不造假轮子）</h3>
+        <ul>
+          <li><strong>交给数据库内核做的：</strong>只读锁、最小权限账号、连接池隔离、超时强杀、PostgreSQL 原生 <code>RLS</code>；</li>
+          <li><strong>交给成熟开源解析库做的：</strong>多方言词法/语法解析、生成 <code>AST</code>、作用域遍历与规范 SQL 回写序列化；</li>
+          <li><strong>工程师真正值钱的工作：</strong>企业级表白名单与行级/间接权限规则引擎、错误分诊矩阵与有界自修复调度器、全链路审计日志和越权/注入边界自动化测试集。</li>
+        </ul>
+
+        <h3>3.2 四大 SQL 安全解析与权限隔离方案横向对比</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>方案名称</th>
+              <th>开源协议与风险</th>
+              <th>核心能力与版本状态</th>
+              <th>适用体量 / 场景</th>
+              <th>核心短板</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong><code>sqlglot</code></strong></td><td><strong>MIT</strong>（商用友好）</td><td>纯 Python 完整 <code>AST</code>、<code>build_scope</code> 与原地改写；存量常见 <code>25.x～26.x</code>，最新 <strong><code>30.41.0</code></strong></td><td>绝大多数 Python Text-to-SQL 项目首选</td><td>超巨型万行 SQL 耗时略高；升级需锁小版本</td></tr>
+            <tr><td><strong><code>sqlparse</code></strong></td><td><strong>BSD-3-Clause</strong>（商用友好）</td><td>轻量分句、格式化、基础词法切分</td><td>仅适合 SQL 排版美化与日志展示</td><td><strong>非验证型，不建语义 AST</strong>，严禁单独当安全护栏！</td></tr>
+            <tr><td><strong><code>sqloxide</code></strong><br/>(<code>sqlparser-rs</code>)</td><td><strong>MIT</strong> / 底层 <strong>Apache-2.0</strong></td><td>Rust 绑定极高吞吐严谨解析</td><td>超高并发只读校验 / 表血缘提取</td><td>改写与回写体验明显弱于 <code>sqlglot</code></td></tr>
+            <tr><td><strong>数据库原生 <code>RLS</code></strong><br/>(PostgreSQL)</td><td>随库授权（商用友好）</td><td>内核层强制行过滤与 <code>statement_timeout</code></td><td>金融/政企强合规终极防线（与 <code>sqlglot</code> 叠加）</td><td>MySQL 无原生 RLS；连接池须严守 <code>SET LOCAL</code></td></tr>
+          </tbody>
+        </table>
+
+        <h3>3.3 成本、延迟与硬件算力实账</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>环节</th>
+              <th>算力消耗</th>
+              <th>典型额外延迟</th>
+              <th>Token / 硬件成本说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong><code>sqlglot</code> 解析、校验、改写</strong></td><td>纯 CPU（零 GPU）</td><td><strong>1～5 ms</strong></td><td><strong>0 Token</strong>，普通后端服务器轻松扛住</td></tr>
+            <tr><td><strong>数据库只读执行 + 超时</strong></td><td>目标业务库 CPU/IO</td><td>常规 5～100 ms（硬上限如 <strong>5 s</strong>）</td><td>务必切只读从库或独立资源池，不抢产线写入</td></tr>
+            <tr><td><strong>第 1 次报错自修复</strong></td><td>再调一次主力 LLM</td><td><strong>+1～3 s</strong></td><td>≈ 多 1.5K～3K 输入 Token（开 <strong>Day 8 Prompt Caching</strong> 省重复前缀费）</td></tr>
+            <tr><td><strong>私有化 32B 并发护栏</strong></td><td>RTX 4090 / 5090 / L40S</td><td>队列满时延迟陡升</td><td><strong><code>max_retries &lt;= 2</code> 是保命参数</strong>，防坏查询叠加打满推理队列</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 第四节：代码待解锁区 + 自测 -->
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 【⏳ 代码待解锁区】与巩固自测</h2>
+
+        <div class="unlock-box">
+          <div style="font-weight:800;font-size:1.05rem;color:var(--text-strong);">⏳ 代码待解锁区（阶段一纯教学 · 暂不写入 stage2_code）</div>
+          <ul style="margin:10px 0 4px;">
+            <li><strong>模块职责：</strong>在 <code>stage2_code/src/solar_cz_ai/sql_engine/</code> 下新建 <code>self_healing_runner.py</code>，串联第一篇的 <code>sql_guard</code> 与 <code>safe_executor</code>，实现错误分诊矩阵、敏感报错脱敏、历史错题轨迹拼装与 <code>max_retries = 2</code> 自修复循环。</li>
+            <li><strong>输入：</strong>用户原始提问、Day 21 的 <code>M-Schema</code> 与初版候选 SQL、可信权限上下文、目标方言及可注入的大模型异步修复回调函数（便于离线 Mock 测试）。</li>
+            <li><strong>输出：</strong>结构化 <code>SqlRunReport</code>（最终状态、最终安全 SQL、受限结果集、总轮次与每轮分诊审计轨迹），及覆盖列名歧义修好并重过安检、第 2 轮吐 <code>DELETE</code> 被拦、安全/超时零重试熔断与超限降级的 <code>pytest</code> 单测。</li>
+          </ul>
+          <button class="unlock-btn" type="button" data-copy-prompt="生成 Day 22 代码">📋 一键复制：触发生成本课代码</button>
+        </div>
+
+        <h3>巩固自测（2 道选择题 + 2 道面试高频思考题）</h3>
+        <div class="quiz-card">
+          <div class="quiz-q">自测 1：第 1 轮执行报了查询超时（interrupted）或安全护栏拒绝（TABLE_FORBIDDEN），系统应该怎么处理？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 把完整报错喂给模型自动重写直到跑通为止</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 立刻熔断终止并记录审计日志，绝不送进自修复重试循环</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 自动把 max_retries 提高到 5 加快重试</button>
+          </div>
+          <div class="quiz-explain">解析：安全拒绝禁重试（防试探绕过）；超时禁重试（防删条件凑速度或连环重打慢查询拖垮数据库）。</div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">自测 2：为什么不能用 sqlparse 单独作为生产 Text-to-SQL 的安全拦截器？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 因为 sqlparse 是 AGPL 协议，有商业闭源传染风险</button>
+            <button class="quiz-opt" type="button" data-correct="false">B. 因为 sqlparse 只支持 MySQL，不支持 SQLite</button>
+            <button class="quiz-opt" type="button" data-correct="true">C. 因为 sqlparse 属于非验证型词法切分/格式化工具，不建严谨语义 AST，容易被嵌套写操作与方言差异绕过</button>
+          </div>
+          <div class="quiz-explain">解析：sqlparse 是友好的 BSD-3-Clause 协议，但设计目标只是排版格式化而非语义安全分析；生产应选 sqlglot（MIT）并叠加数据库内核防线。</div>
+        </div>
+
+        <details class="tier-lookup" style="margin-top:14px;margin-bottom:10px;">
+          <summary><strong>面试思考题 1：</strong>连接池（如 PgBouncer）+ PostgreSQL 原生 <code>RLS</code> 时，如果新人把 <code>SET LOCAL</code> 误写成了普通 <code>SET</code>，会发生什么事故？怎么防住？</summary>
+          <div class="tier-lookup-body">普通 <code>SET</code> 是会话级作用域，事务提交后不会自动清空；物理连接归还连接池后会被另一位用户（如二车间甚至别的租户）直接复用，导致严重<strong>跨租户串数据泄露</strong>！防住方式：① Code Review 与 SQL 规则检查强制要求只用 <code>SET LOCAL</code> / <code>set_config(..., true)</code>；② 在集成测试里模拟连续两笔不同车间请求复用同一条物理连接，断言第二笔绝不会读到第一笔的残留上下文。</div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>面试思考题 2：</strong>用 1 分钟干练话术讲清：自修复闭环为何必须同时做到 <code>Temperature=0</code>、附带历史错题轨迹、脱敏清洗报错、以及修复后重过安检门？</summary>
+          <div class="tier-lookup-body">“自修复闭环不是无限盲目重试，而是可控有界的工程纠错：① <strong>锁死 <code>Temperature=0</code> + 附带历史失败轨迹</strong>是为了收敛不横跳（防修 A 错 B、修 B 复 A）；② <strong>报错脱敏清洗</strong>是为了去掉连接串、内网路径和内部权限注入条件，既防信息泄露又省 Token；③ <strong>修复后必须 100% 重过 AST 安全门与行级权限注入</strong>则是底线——否则模型在第 2 轮修复时吐出一条越权或写操作语句，就等于我们亲手给系统开了后门。”</div>
+        </details>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./01_sql_ast_guard_and_row_level_security.html">← 回看：01 安全拦截与行级权限</a>
+        <a class="footer-btn" href="../../index.html">返回学习中心首页 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    document.querySelectorAll("[data-copy-prompt]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy-prompt");
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          const old = btn.textContent;
+          btn.textContent = "已复制「" + text + "」✓";
+          setTimeout(() => { btn.textContent = old; }, 2000);
+        } catch (_err) {
+          btn.textContent = "请手动回复：" + text;
+        }
+      });
+    });
+  </script>
+</body>
+</html>

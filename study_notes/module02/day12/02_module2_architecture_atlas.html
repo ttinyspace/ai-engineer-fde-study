@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>02｜一图串联模块二 8 天全景：一条请求穿过 AI 网关的完整旅程与排障推演</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="./00_overview.html">00 导学</a>
+        <a class="nav-pill" href="./01_backlog_zero_and_locust_tuning.html">01 清零与压测调优</a>
+        <a class="nav-pill active" href="./02_module2_architecture_atlas.html">02 模块二全景图</a>
+        <a class="nav-pill" href="./03_module2_interview_flashcards.html">03 面试题卡库</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">Day 12 · 目标 2 前半（20 分）</span>
+        </div>
+        <h1>一图串联模块二 8 天全景：一条请求穿过 AI 网关的完整旅程与排障推演</h1>
+        <p class="hero-lead">
+          学会十几个散装功能不难，难的是把它们按“谁先谁后、谁挡前面省钱、谁兜底防雪崩”的正确顺序焊成一条生产级网关主链路。今天我们把 Day 3 到 Day 11 全部技术收敛进一张全景图，并在沙盒里亲手推演 5 种典型线上请求的流转路径。
+        </p>
+        <div class="meta-row">
+          <span>🗂️ 工程收敛：<code>stage2_code/src/solar_cz_ai/gateway/pipeline.py</code></span>
+          <span>🛡️ 涵盖：入口防刷、语义缓存、TPM 限流、快慢路由、Prompt 缓存、FC/结构化、降级、账本</span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 为什么“零件全都有”不等于“能上线”？</h2>
+        <div class="compare-grid">
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 零件各自为战的常见失误</div>
+            <ul>
+              <li><strong>先后顺序放反，白烧双倍钱</strong>：还没查语义缓存就先扣了一次大模型限流配额，或者命中缓存了还计一次上游调用耗时。</li>
+              <li><strong>每条路由复制粘贴同一套容错代码</strong>：对话接口写了重试和降级，工具诊断接口忘加，结果半夜就崩在忘加的那个接口上。</li>
+              <li><strong>错误直接裸抛到前端</strong>：内部堆栈、上游密钥前缀或 Redis 地址直接出现在前端报错弹窗里。</li>
+            </ul>
+          </div>
+          <div class="compare-box good">
+            <div class="compare-title">✅ 8 道防线有序串联的“生产级网关”</div>
+            <ul>
+              <li><strong>从外到内逐层拦截降本</strong>：入口验契约与轻量 QPS 防刷 → 多租户防串台语义缓存（命中即 50ms 返回）→ 未命中再做 TPM Token 限流并路由给大模型。</li>
+              <li><strong>快慢分流、弹性兜底</strong>：超 30 秒的复杂任务走异步凭据 + 断网续播，实时流走独立连接池 + 退避重试 + 主备切换。</li>
+              <li><strong>全链路统一追踪与成本账本</strong>：任何请求从头到尾共用同一个 <code>X-Trace-ID</code>，算完必记录缓存节省与真实 Token 消耗。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">2</span> 先看全局：一笔车间请求穿越 8 道防线的带分支全景图</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击图上任意关卡（或用控制按钮逐步推演），看清每个组件在 <code>Solar-CZ AI Hub</code> 里的真实顺序、三个核心 <strong>是 / 否</strong> 分支以及对应的代码落盘文件：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ Solar-CZ AI Hub 模块二全景网关架构图（8 步交互推演）</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tier-pill pill-blue" data-flow-counter>第 1 / 8 步</span>
+              <button class="btn" data-flow-prev type="button">← 上一步</button>
+              <button class="btn" data-flow-next type="button">下一步 →</button>
+              <button class="btn btn-primary" data-flow-play type="button">▶ 自动演练</button>
+            </div>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 920 350" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <!-- 上排连线 -->
+                <line x1="150" y1="74" x2="188" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-a)"/>
+                <line x1="336" y1="74" x2="378" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-a)"/>
+                <text x="357" y="64" text-anchor="middle" font-size="10.5" font-weight="700" fill="#475569">未命中</text>
+                <line x1="536" y1="74" x2="578" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-a)"/>
+                <text x="557" y="64" text-anchor="middle" font-size="10.5" font-weight="700" fill="#475569">未超额</text>
+                <line x1="736" y1="74" x2="778" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-a)"/>
+                <text x="757" y="64" text-anchor="middle" font-size="10.5" font-weight="700" fill="#475569">实时流</text>
+                <!-- 分支捷径标注 -->
+                <line x1="262" y1="112" x2="262" y2="148" stroke="#059669" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-a)"/>
+                <text x="268" y="138" font-size="10.5" font-weight="700" fill="#059669">命中 → 50ms直返</text>
+                <line x1="457" y1="112" x2="457" y2="148" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-a)"/>
+                <text x="463" y="138" font-size="10.5" font-weight="700" fill="#dc2626">超额 → 429</text>
+                <line x1="657" y1="112" x2="657" y2="148" stroke="#d97706" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arr-a)"/>
+                <text x="663" y="138" font-size="10.5" font-weight="700" fill="#d97706">长任务 → 202异步</text>
+
+                <!-- 拐向下排 -->
+                <path d="M 845 112 L 845 200 L 738 200" fill="none" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr-a)"/>
+                <line x1="578" y1="226" x2="536" y2="226" stroke="#64748b" stroke-width="2" marker-end="url(#arr-a)"/>
+                <line x1="378" y1="226" x2="336" y2="226" stroke="#64748b" stroke-width="2" marker-end="url(#arr-a)"/>
+
+                <!-- 捷径结果标签条 -->
+                <rect x="200" y="150" width="124" height="26" rx="6" fill="#ecfdf5" stroke="#6ee7b7"/>
+                <text x="262" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#065f46">省 100% 大模型费</text>
+
+                <rect x="395" y="150" width="124" height="26" rx="6" fill="#fef2f2" stroke="#fca5a5"/>
+                <text x="457" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#991b1b">429 配额保护</text>
+
+                <rect x="595" y="150" width="136" height="26" rx="6" fill="#fffbeb" stroke="#fde68a"/>
+                <text x="663" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#92400e">Redis Streams 续播</text>
+
+                <!-- 节点 1~5 (上排) -->
+                <g class="svg-node" data-step="g1">
+                  <rect x="16" y="36" width="134" height="76" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="83" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">1. 入口+QPS防刷</text>
+                  <text x="83" y="84" text-anchor="middle" font-size="10.5" fill="#4338ca">Pydantic v2 + Trace</text>
+                </g>
+
+                <g class="svg-node" data-step="g2">
+                  <rect x="190" y="36" width="144" height="76" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="262" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="#064e3b">2. 多租户语义缓存</text>
+                  <text x="262" y="84" text-anchor="middle" font-size="10.5" fill="#047857">炉号硬实体防串台</text>
+                </g>
+
+                <g class="svg-node" data-step="g3">
+                  <rect x="380" y="36" width="154" height="76" rx="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="457" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="#7f1d1d">3. Token 限流守门</text>
+                  <text x="457" y="84" text-anchor="middle" font-size="10.5" fill="#991b1b">未命中再扣 TPM</text>
+                </g>
+
+                <g class="svg-node" data-step="g4">
+                  <rect x="580" y="36" width="154" height="76" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="657" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="#78350f">4. 快慢分流+路由</text>
+                  <text x="657" y="84" text-anchor="middle" font-size="10.5" fill="#92400e">长任务 vs 大小模型</text>
+                </g>
+
+                <g class="svg-node" data-step="g5">
+                  <rect x="780" y="36" width="124" height="76" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="842" y="64" text-anchor="middle" font-size="12" font-weight="700" fill="#0c4a6e">5. Prompt 前缀</text>
+                  <text x="842" y="84" text-anchor="middle" font-size="10.5" fill="#0369a1">XML 隔离+Cache</text>
+                </g>
+
+                <!-- 节点 6~8 (下排右向左) -->
+                <g class="svg-node" data-step="g6">
+                  <rect x="580" y="190" width="156" height="76" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="658" y="218" text-anchor="middle" font-size="12" font-weight="700" fill="#0c4a6e">6. FC 工具与强约束</text>
+                  <text x="658" y="238" text-anchor="middle" font-size="10.5" fill="#0369a1">并发工具+strict JSON</text>
+                </g>
+
+                <g class="svg-node" data-step="g7">
+                  <rect x="380" y="190" width="154" height="76" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="457" y="218" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">7. 弹性调用与流控</text>
+                  <text x="457" y="238" text-anchor="middle" font-size="10.5" fill="#4338ca">舱壁池+重试+主备降级</text>
+                </g>
+
+                <g class="svg-node" data-step="g8">
+                  <rect x="176" y="190" width="158" height="76" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="255" y="218" text-anchor="middle" font-size="12" font-weight="700" fill="#064e3b">8. 脱敏响应+账本</text>
+                  <text x="255" y="238" text-anchor="middle" font-size="10.5" fill="#047857">SSE 流/错误+Token成本</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="g1"><strong>[第 1 步 · 入口契约、追踪与轻量 QPS 防刷]</strong> 对应 <code>schemas/ChatRequest.py</code> 与入口防刷中间件。用 Pydantic v2 强校验输入长度、白名单参数并拒绝非法字段，生成贯穿全链路的唯一 <code>X-Trace-ID</code>，并在最外层挡一道轻量 QPS 防刷，避免恶意脚本把 Redis 向量查询打挂。</div>
+              <div data-step-detail="g2" style="display:none;"><strong>[第 2 步 · 多租户语义缓存 + 硬实体守卫]</strong> 对应 <code>gateway/semantic_cache.py</code>。先强制拼入 <code>tenant_id</code> 前缀做隔离，再抽取炉号/车间号做硬实体核对——只有同租户、同实体且相似度达标才 50ms 直接返回，零大模型费用，且<strong>不白占租户的 TPM 限流配额</strong>。</div>
+              <div data-step-detail="g3" style="display:none;"><strong>[第 3 步 · 缓存未命中再执行 Token 级滑动窗口限流]</strong> 对应 <code>gateway/rate_limiter.py</code>。确定缓存未命中、必须穿透调用大模型前，按租户（<code>X-Tenant-ID</code>）估算并检查最近 1 分钟 Token 配额，超限立刻返回 <code>429</code> 与 <code>Retry-After</code>，精准保护上游大模型预算。</div>
+              <div data-step-detail="g4" style="display:none;"><strong>[第 4 步 · 快慢分流与大小模型路由]</strong> 对应 <code>gateway/model_router.py</code> 与 <code>api/jobs.py</code>。需要 60s 的长诊断走 <code>202</code> 异步任务 + Redis Streams；实时快请求按复杂度分配轻量便宜模型或强推理模型。</div>
+              <div data-step-detail="g5" style="display:none;"><strong>[第 5 步 · 分层 System Prompt 与前缀缓存]</strong> 对应 <code>prompts/system_templates.py</code>。把不变的工艺规则、工具定义放最顶部锁定稳定前缀以触发上游 <code>cached_tokens</code> 折扣；动态检索/用户问题用 XML 标签包在尾部。</div>
+              <div data-step-detail="g6" style="display:none;"><strong>[第 6 步 · 原生并发 Function Calling 与 strict 结构化]</strong> 对应 <code>gateway/fc_loop.py</code> 与 <code>gateway/structured.py</code>。手写 <code>while</code> 循环 + <code>asyncio.gather</code> 并发查工具（带 <code>max_iterations</code> 熔断），输出报告走 <code>strict</code> JSON Schema 约束。</div>
+              <div data-step-detail="g7" style="display:none;"><strong>[第 7 步 · 舱壁隔离与弹性兜底]</strong> 对应 <code>gateway/fall_back.py</code> 与 <code>gateway/resilience.py</code>。主备模型拆用独立连接池防止互相拖垮；仅对 429/5xx 做指数退避重试，熔断即无缝切备用模型；流式加首包/包间超时与 <code>async with</code> 防泄漏。</div>
+              <div data-step-detail="g8" style="display:none;"><strong>[第 8 步 · 脱敏响应与成本账本]</strong> 对应 <code>api/FluxDemo.py</code>。流前异常返标准 HTTP 码，流中异常发脱敏 <code>event: error</code>（带 <code>trace_id</code>）；请求结束写入 <code>cached_tokens</code> 命中率、TTFT 与节省金额日志。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 面试官最爱挑这 4 个顺序与隔离细节连环追问</h2>
+        <div class="concept-grid">
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 1：Token 限流和语义缓存，到底谁应该排在前面？</div>
+            <div class="concept-title">📘 设计原则 1：防刷在最前，真实 TPM 扣减在缓存未命中后</div>
+            <p>
+              生产里最优的配合是“两段式”：最外层挡一道极轻量的 QPS 并发防刷（防恶意脚本把 Redis 向量查询打挂）；但真正扣减昂贵的 <strong>TPM（每分钟 Token 配额）</strong>，一定要放在“语义缓存未命中、确定要穿透调大模型之前”再预扣，命中缓存的高频 SOP 不白占租户大模型额度。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 2：“W1-A018 液面抖动”和“W2-B003 液面抖动”语义相似度高达 0.97，怎么防串台？</div>
+            <div class="concept-title">📘 设计原则 2：高阈值不是万能药，必须加“硬实体守卫”</div>
+            <p>
+              向量相似度对一两个字母编号的变化极不敏感。因此语义缓存命中后必须做一道正则/结构化实体比对：抽取提问中的炉号、车间号或日期（如 <code>W1-A018</code>），只要实体集合不一致，哪怕余弦相似度 0.99 也强制判定为 Cache Miss。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 3：主模型和备用模型不都是发 HTTP 请求吗，为什么非要各自建连接池？</div>
+            <div class="concept-title">📘 设计原则 3：连接池舱壁隔离（Bulkhead Pattern）</div>
+            <p>
+              如果主备共用同一个 <code>httpx.AsyncClient</code> 连接池，一旦主模型供应商网络彻底挂死、连接全部卡在等待超时上，整个连接池会被主模型占满。此时就算代码逻辑切到了备用模型，备用模型也拿不到空闲连接发出去，直接全盘连环雪崩。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 4：为什么 System Prompt 开头绝对禁止拼接当前时间或用户昵称？</div>
+            <div class="concept-title">📘 设计原则 4：前缀缓存对“首字节起完全一致”的洁癖要求</div>
+            <p>
+              大模型前缀缓存（Prompt Caching）是以 Token 前缀从第 1 个字开始逐块哈希匹配的。只要你在第 1 行拼了一句“当前时间 14:23:05”，整段几千 Token 的提示词前缀哈希每分钟都在变，缓存命中率直接暴跌到 0%。所有动态变量必须放到最末尾。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 互动排障推演台：5 种真实线上请求如何穿过网关？</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击下方 5 个真实业务按钮，观察 8 道防线状态灯如何联动点亮、耗时与费用如何变化：
+        </p>
+
+        <div class="lab-box" id="atlas-lab">
+          <div class="lab-header">
+            <span class="lab-title">🚦 一笔请求穿网关实时排障面板</span>
+            <span class="tier-pill pill-blue" id="at-badge">请选择一个线上场景</span>
+          </div>
+          <div class="lab-controls">
+            <button class="btn btn-success at-btn" data-sc="cache_hit" type="button">1. 高频 SOP 重复问</button>
+            <button class="btn at-btn" data-sc="entity_guard" type="button">2. 相似句但换了炉号</button>
+            <button class="btn btn-danger at-btn" data-sc="rate_limit" type="button">3. 高峰刷爆 TPM 配额</button>
+            <button class="btn at-btn" data-sc="fallback" type="button">4. 主模型 503 抖动降级</button>
+            <button class="btn btn-primary at-btn" data-sc="long_job" type="button">5. 20 台炉长任务+断网续播</button>
+          </div>
+          <div class="lab-stage">
+            <div class="state-track" id="at-lamps">
+              <span class="state-lamp" data-l="0">1. 入口+防刷</span>
+              <span class="state-lamp" data-l="1">2. 语义缓存+守卫</span>
+              <span class="state-lamp" data-l="2">3. TPM限流</span>
+              <span class="state-lamp" data-l="3">4. 快慢路由</span>
+              <span class="state-lamp" data-l="4">5. Prompt缓存</span>
+              <span class="state-lamp" data-l="5">6. 工具/结构化</span>
+              <span class="state-lamp" data-l="6">7. 弹性降级</span>
+              <span class="state-lamp" data-l="7">8. 脱敏+账本</span>
+            </div>
+            <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;font-size:0.92rem;">
+              <span>🏷️ 最终状态码：<strong id="at-code">-</strong></span>
+              <span>⏱️ 端到端耗时：<strong id="at-ms">-</strong></span>
+              <span>💰 本次大模型成本：<strong id="at-cost">-</strong></span>
+            </div>
+            <div class="lab-inspector" id="at-log">点击上方任意场景按钮，查看完整追踪流水日志...</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 代码收敛：把散落各天的零件收拢进统一网关编排层</h2>
+        <div class="stepper" data-stepper>
+          <div class="stepper-tabs">
+            <button class="step-btn active" type="button" data-step-target="p0">V0 · 逻辑全堆路由函数里</button>
+            <button class="step-btn" type="button" data-step-target="p1">V1 · 按防线拆出独立网关组件</button>
+            <button class="step-btn" type="button" data-step-target="p2">V2 · 统一 pipeline.py 串联与账本</button>
+          </div>
+
+          <div class="step-panel active" data-step-panel="p0">
+            <div class="code-wrap">
+              <div class="code-head"><span>V0 · 路由里又校验又限流又调模型，一改全崩</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python">@router.post("/v1/chat/stream")
+async def chat_stream(req: ChatRequest, request: Request):
+    # 所有接口各自硬塞限流、缓存、路由、重试，长任务接口忘写就裸奔
+    ...</code></pre>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="p1">
+            <div class="code-wrap">
+              <div class="code-head"><span>V1 · 目录分层清晰：api 层薄接请求，gateway 层管防线</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="bash" data-add-lines="3-12">src/solar_cz_ai/
+├── api/          # 只做 HTTP 契约校验、轻量 QPS 防刷、SSE 包装与 Trace ID 注入
+├── gateway/
+│   ├── semantic_cache.py   # 多租户语义缓存 + 炉号守卫（先查缓存不占配额）
+│   ├── rate_limiter.py     # Token 级滑动窗口（缓存未命中再预扣 TPM）
+│   ├── model_router.py     # 大小模型路由
+│   ├── resilience.py       # 仅 429/5xx 指数退避
+│   ├── fall_back.py        # 独立连接池主备降级
+│   ├── fc_loop.py          # 原生多步并发工具循环
+│   └── job_store.py        # 202 长任务状态 + Redis Streams
+└── prompts/      # 静态置顶 + XML 隔离模板</code></pre>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="p2">
+            <div class="code-wrap">
+              <div class="code-head"><span>V2 · gateway/pipeline.py（统一编排入口 + 多退少补账本）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="11-41">import time
+import structlog
+from dataclasses import dataclass
+
+log = structlog.get_logger(__name__)
+
+@dataclass(slots=True)
+class GatewayContext:
+    trace_id: str
+    tenant_id: str
+    query: str
+    estimated_tokens: int
+
+async def execute_gateway_pipeline(ctx: GatewayContext, deps) -&gt; dict:
+    """模块二统一编排入口：第 1 步入口已完成契约校验与轻量 QPS 防刷。"""
+    t0 = time.perf_counter()
+
+    # 第 2 步：先查多租户语义缓存 + 硬实体守卫（高时效问题跳过，命中不占 TPM 额度）
+    route = deps.model_router.choose(ctx.query)
+    if route.cacheable:
+        cached = await deps.semantic_cache.get(tenant_id=ctx.tenant_id, query=ctx.query)
+        if cached is not None:
+            log.info("gateway.cache_hit", trace_id=ctx.trace_id, elapsed_ms=round((time.perf_counter() - t0) * 1000, 1))
+            return {"source": "semantic_cache", "answer": cached, "cost_usd": 0.0}
+
+    # 第 3 步：缓存未命中准备调大模型前，预扣租户 TPM 滑动窗口配额
+    allowed = await deps.rate_limiter.allow(tenant_id=ctx.tenant_id, tokens=ctx.estimated_tokens)
+    if not allowed:
+        raise deps.RateLimitExceeded(trace_id=ctx.trace_id)
+
+    # 第 4~7 步：分流路由 + 静态前缀置顶 Prompt + 舱壁连接池重试与主备降级
+    messages = deps.prompt_builder.build(ctx.query)
+    result = await deps.resilient_caller.call(model=route.model, messages=messages, trace_id=ctx.trace_id)
+
+    # 第 8 步：按真实 total_tokens 多退少补修正 TPM 窗口，按需回填缓存并记录账本
+    await deps.rate_limiter.reconcile(tenant_id=ctx.tenant_id, estimated=ctx.estimated_tokens, actual=result.total_tokens)
+    if route.cacheable:
+        await deps.semantic_cache.set(tenant_id=ctx.tenant_id, query=ctx.query, answer=result.text)
+    log.info("gateway.llm_done", trace_id=ctx.trace_id, model=result.model, cached_tokens=result.cached_tokens)
+    return {"source": result.model, "answer": result.text, "cost_usd": result.cost_usd}</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 真到生产上线时：自研 FastAPI 网关 vs LiteLLM Proxy vs Higress 怎么选？</h2>
+        <div class="prod-grid">
+          <div class="prod-card">
+            <span class="tier-pill pill-green">强业务定制 / FDE 客户现场首选</span>
+            <h4>自研 FastAPI 轻量网关</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              当需要与企业自有 RBAC 权限、炉号实体防串台、专属业务工具闭环紧密耦合时，FastAPI 模块化代码最轻量、可控且无黑盒。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-blue">多模型统一适配 / 中型 AI 团队</span>
+            <h4>LiteLLM Proxy</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              开箱统一 OpenAI、Anthropic、DeepSeek 等百余家协议差异，自带基础路由、虚拟 Key 预算和账单统计，省去重复造适配器轮子。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-amber">万级 QPS 云原生底座</span>
+            <h4>Higress / Envoy AI Gateway</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              跑在 K8s 流量入口层，用 C++/Wasm 承担纯流量转发、Token 级高并发限流与 WAF 安全防护，性能极高但与业务定制逻辑解耦。
+            </p>
+          </div>
+        </div>
+
+        <div class="interview-quote">
+          <strong>🎤 面试加分答法：</strong>
+          <p style="margin:6px 0 0;font-size:0.95rem;">
+            “我们在底层基础设施多模型协议适配上可复用 LiteLLM 思路，但在涉及多租户 Token 限流与业务实体语义缓存防串台、202 断网续播长任务时，采用 FastAPI 分层网关编排，既吃透了底层机制，又保证了客户现场可深度定制。”
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">7</span> 本节自测（2 题）</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 关于“语义缓存”和“TPM Token 限流”在 AI 网关里的先后顺序，哪种设计最合理？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. 无论是否命中缓存，先扣完租户 TPM 额度再去查语义缓存</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 最外层挡轻量防刷保护，而 TPM 大模型额度扣减放在“语义缓存未命中后”执行</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 把两者彻底删掉，全靠备用模型硬扛</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：命中语义缓存根本不调用上游大模型、不花大模型 Token 钱，当然不应该扣掉租户宝贵的 TPM 额度。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 为什么车间同事问“W1-A018 温度波动原因”后，下一位同事问“W2-B003 温度波动原因”不能直接复用上一条语义缓存？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="true" type="button">A. 两者整句向量相似度极高但核心硬实体（炉台号）不同，复用会导致跨车间误诊事故</button>
+            <button class="quiz-opt" data-correct="false" type="button">B. 因为 Redis 只能存一条缓存数据</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 因为温度波动不属于工控问题</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：这是工业与企业场景语义缓存的经典大坑——必须叠加“租户隔离前缀 + 炉号/订单号等硬实体守卫”。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./01_backlog_zero_and_locust_tuning.html">← 上一篇：01 清零与压测调优</a>
+        <a class="footer-btn" href="./03_module2_interview_flashcards.html">进入 03：12 道企业面试题卡库 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const SCENARIOS = {
+        cache_hit: {
+          badge: "命中多租户语义缓存",
+          pill: "pill-green",
+          code: "200 OK (SSE 极速返回)",
+          ms: "42 ms",
+          cost: "$0.0000（节省 100%）",
+          states: ["on", "on", "off", "off", "off", "off", "off", "on"],
+          log:
+            "[trace=tr_89a1] 1. Pydantic 校验 + 轻量 QPS 防刷通过 (tenant=W1)\n" +
+            "[trace=tr_89a1] 2. Redis 语义缓存命中！相似度 0.96，硬实体校对一致 [SOP:液面抖动]\n" +
+            "[trace=tr_89a1] 3~7. 直接跳过 TPM 扣减、大模型路由、Prompt 与工具调用\n" +
+            "[trace=tr_89a1] 8. 返回缓存答案并记账 saved_usd=0.0042"
+        },
+        entity_guard: {
+          badge: "硬实体守卫拦截防串台",
+          pill: "pill-amber",
+          code: "200 OK (穿透精准诊断)",
+          ms: "1,180 ms",
+          cost: "$0.0038（前缀缓存命中半价）",
+          states: ["on", "warn", "on", "on", "on", "on", "on", "on"],
+          log:
+            "[trace=tr_90b2] 1. 入口校验 + 防刷通过，请求问：W2-B003 液面抖动怎么处理？\n" +
+            "[trace=tr_90b2] 2. 语义向量匹配到 W1-A018 旧答案 (相似度 0.97)，但实体守卫发现 W2-B003 != W1-A018 → 强制判定 Cache Miss！\n" +
+            "[trace=tr_90b2] 3. 缓存未命中，进入租户 W2 TPM 滑动窗口校验并预扣配额\n" +
+            "[trace=tr_90b2] 4~8. 路由至标准模型，命中系统 Prompt 静态前缀缓存 (cached_tokens=1,280)，并发查 W2-B003 实时工艺并返回"
+        },
+        rate_limit: {
+          badge: "触发租户 TPM 滑动窗口保护",
+          pill: "pill-red",
+          code: "429 Too Many Requests",
+          ms: "14 ms",
+          cost: "$0.0000（拦截保护预算）",
+          states: ["on", "on", "warn", "off", "off", "off", "off", "on"],
+          log:
+            "[trace=tr_77c3] 1. 入口校验 + 轻量防刷通过 (tenant=tenant_w2)\n" +
+            "[trace=tr_77c3] 2. 查语义缓存未命中，准备穿透调用大模型\n" +
+            "[trace=tr_77c3] 3. 预扣 2,400 Tokens 时发现过去 60 秒已用 99,200 / 100,000 TPM！\n" +
+            "[trace=tr_77c3] 4~8. 立即拒绝请求，返回 HTTP 429 + Retry-After: 8s，保护其他正常车间租户配额"
+        },
+        fallback: {
+          badge: "主模型 503 抖动无缝降级",
+          pill: "pill-amber",
+          code: "200 OK (备用模型兜底)",
+          ms: "3,420 ms",
+          cost: "$0.0051",
+          states: ["on", "on", "on", "on", "on", "on", "warn", "on"],
+          log:
+            "[trace=tr_66d4] 1~5. 入口防刷/缓存未中/TPM通过/路由主模型并构造分层 Prompt\n" +
+            "[trace=tr_66d4] 6~7. 调用主模型收到 503 → 触发指数退避重试 2 次仍超时 → 激活舱壁隔离备用连接池切换备用模型成功返回！"
+        },
+        long_job: {
+          badge: "202 长任务 + 断网补帧续播",
+          pill: "pill-blue",
+          code: "202 Accepted → SSE 续播",
+          ms: "接单 18 ms（后台 62 s）",
+          cost: "$0.0190（仅算 1 遍不重跑）",
+          states: ["on", "off", "on", "warn", "on", "on", "on", "on"],
+          log:
+            "[trace=tr_55e9] 1. 入口防刷 + 带 Idempotency-Key 防重头提交 20 台炉联合诊断\n" +
+            "[trace=tr_55e9] 2. 多炉实时诊断强时效，主动绕过语义缓存\n" +
+            "[trace=tr_55e9] 3. 租户 TPM 配额预检通过\n" +
+            "[trace=tr_55e9] 4. 路由判为长任务 → 先入 Redis 建档并 18ms 秒回 202 + job_id\n" +
+            "[trace=tr_55e9] 5~7. 后台独立连接池跑 Prompt/并发工具/弹性调用并写入 Redis Streams\n" +
+            "[trace=tr_55e9] 8. 平板进电梯断网 5 秒后带 Last-Event-ID 重连 → 补齐漏帧直到 done 并记账"
+        }
+      };
+
+      const btns = Array.from(document.querySelectorAll(".at-btn"));
+      const lamps = Array.from(document.querySelectorAll("#at-lamps .state-lamp"));
+      const badge = document.getElementById("at-badge");
+      const codeEl = document.getElementById("at-code");
+      const msEl = document.getElementById("at-ms");
+      const costEl = document.getElementById("at-cost");
+      const logEl = document.getElementById("at-log");
+
+      function applyScenario(key) {
+        const sc = SCENARIOS[key];
+        if (!sc) return;
+        badge.textContent = sc.badge;
+        badge.className = "tier-pill " + sc.pill;
+        codeEl.textContent = sc.code;
+        msEl.textContent = sc.ms;
+        costEl.textContent = sc.cost;
+        logEl.textContent = sc.log;
+        lamps.forEach((lamp, i) => {
+          lamp.classList.remove("is-on", "is-warn");
+          if (sc.states[i] === "on") lamp.classList.add("is-on");
+          else if (sc.states[i] === "warn") lamp.classList.add("is-warn");
+          lamp.style.opacity = sc.states[i] === "off" ? "0.45" : "1";
+        });
+      }
+
+      btns.forEach((btn) => {
+        btn.addEventListener("click", () => applyScenario(btn.getAttribute("data-sc")));
+      });
+      applyScenario("cache_hit");
+    })();
+  </script>
+</body>
+</html>

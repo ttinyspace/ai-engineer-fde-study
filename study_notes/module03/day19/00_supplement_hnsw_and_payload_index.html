@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 19 伴读补课｜零基础听懂图索引、HNSW、Payload 索引与 Filterable HNSW</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .script-box {
+      border-left: 4px solid var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 55%, var(--card));
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      padding: 16px 20px;
+      margin: 14px 0;
+    }
+    .script-box p {
+      margin: 0 0 10px;
+    }
+    .script-box p:last-child {
+      margin-bottom: 0;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day16/01_qdrant_deployment_and_vector_storage.html">Day 16 向量入库</a>
+        <a class="nav-pill active" href="./00_supplement_hnsw_and_payload_index.html">Day 19 伴读补课</a>
+        <a class="nav-pill" href="./01_rbac_metadata_filtering.md">Day 19 权限隔离 (.md)</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 19 伴读补课（【了解级】零基础图解 · 面试能讲清）</span>
+        </div>
+        <h1>零基础彻底听懂：图索引、HNSW、Payload 索引与 Filterable HNSW</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">📖 专题原理补课讲义（目标：零基础听懂运作机制，面试能讲清，不写额外业务代码模块）</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本文涉及的 Qdrant 全部参数名、默认值与行为说明（<code>HnswConfigDiff</code> 的 <code>m</code>、<code>ef_construct</code>、<code>full_scan_threshold</code> 单位 KB 且 <code>1 KB = 1 条 256 维 FP32 向量</code>、<code>payload_m</code>；<code>KeywordIndexParams</code> 的 <code>is_tenant</code>、<code>enable_hnsw</code>；<code>IntegerIndexParams</code> 的 <code>lookup</code>、<code>range</code>；<code>SearchParams</code> 的 <code>hnsw_ef</code>、<code>exact</code>）均已直接核对本机 <code>stage2_code/.venv</code> 中的 <strong><code>qdrant-client 1.20.1</code></strong> 源码定义与字段说明。<br/>
+            <strong>⏳ 待对齐：</strong>不同过滤选择率下的百万级真实查询耗时与召回曲线，待后续在 Docker Server 版 Qdrant 上按需实测（开发/单测的内存模式不加速载荷索引）。
+          </p>
+        </div>
+        <p class="hero-lead">
+          你遇到的两个困惑几乎所有后端转 AI 工程师都会卡住：<strong>① “图和图索引到底是什么？为什么不用最熟的树？”</strong> <strong>② “Payload 不是 HTTP 请求载荷吗？怎么向量库里也有，还要给它建索引？”</strong> 本篇不堆公式、不写多余业务代码，顺着生活直觉一层层铺开，学完能用 3 分钟在面试里讲得清清楚楚。
+        </p>
+        <div class="meta-row">
+          <span>🎯 难度定位：<strong>小白顺读 · 循序渐进</strong></span>
+          <span>📄 同名笔记：<a href="./00_supplement_hnsw_and_payload_index.md">00_supplement_hnsw_and_payload_index.md</a></span>
+        </div>
+      </section>
+
+      <!-- 第一节：零偷跑，全部用大白话 -->
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 先把全局脉络串起来：为什么向量搜索难，加了权限过滤还容易“搜丢”？</h2>
+        <p>在企业知识库里，我们每天只干一件事：<strong>把用户的提问和文档切片都变成一串长长的数字（比如 1024 个小数），再帮当前用户找出“意思最像、而且他有权看”的前几条。</strong>这件事在传统数据库眼里有 <strong>3 个绕不开的麻烦</strong>：</p>
+        <ol>
+          <li><strong>一串 1024 个数字排不了队，挨个比对太慢</strong>：库里有 100 万条切片，每来一次提问就把 100 万条全拿出来逐个算相似度，单次查询要等好几秒，高并发直接打爆 CPU。</li>
+          <li><strong>光听名字容易把“附带业务标签”误解成网络请求体</strong>：向量库里每条记录除了编号和那串数字，还挂着一批 JSON 业务标签（比如所属车间、密级、页码），工程界习惯也借用“载荷”这个词来称呼它——很多人第一次听到就和 HTTP 请求体搞混了。</li>
+          <li><strong>一旦加上严格的权限过滤，原本修好的“捷径网”会被堵死</strong>：假设全库 100 万条文档里，某个普通员工或某家租户只能看其中的 5%。你把剩下 95% 全部贴上“禁止通行”的封条，原本靠互相指路来加速找答案的搜索网络就会到处断路，要么搜漏真正最像的文档，要么原地打转耗光时间。</li>
+        </ol>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 完整查询流转图（先用大白话看懂走向，第 2～5 节再逐环亮出正式学名）</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 980 230" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-sup-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="200" y1="115" x2="244" y2="115" stroke="#64748b" stroke-width="2" marker-end="url(#arr-sup-1)"/>
+                <path d="M 432 82 L 432 52 L 494 52" stroke="#059669" stroke-width="2" fill="none" marker-end="url(#arr-sup-1)"/>
+                <text x="444" y="44" font-size="11" fill="#047857" font-weight="700">Yes</text>
+                <path d="M 432 148 L 432 178 L 494 178" stroke="#d97706" stroke-width="2" fill="none" marker-end="url(#arr-sup-1)"/>
+                <text x="444" y="196" font-size="11" fill="#b45309" font-weight="700">No</text>
+                <path d="M 744 52 L 774 52 L 774 115 L 796 115" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-sup-1)"/>
+                <path d="M 744 178 L 774 178 L 774 115 L 796 115" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-sup-1)"/>
+
+                <g class="svg-node" data-step="s1_in">
+                  <rect x="16" y="76" width="184" height="78" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="108" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">1. 收到提问 + 权限条件</text>
+                  <text x="108" y="128" text-anchor="middle" font-size="10.5" fill="#4338ca">例：只看 L1 且 WS-01</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_est">
+                  <rect x="246" y="76" width="186" height="78" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="339" y="104" text-anchor="middle" font-size="12" font-weight="700" fill="#7c2d12">2. 查标签目录估算</text>
+                  <text x="339" y="124" text-anchor="middle" font-size="10.5" fill="#c2410c">符合条件的文档</text>
+                  <text x="339" y="140" text-anchor="middle" font-size="10.5" fill="#c2410c">是不是很少？</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_scan">
+                  <rect x="496" y="16" width="248" height="72" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="620" y="44" text-anchor="middle" font-size="12" font-weight="700" fill="#064e3b">3A. 全部拉出来逐条精确算分</text>
+                  <text x="620" y="65" text-anchor="middle" font-size="10.5" fill="#047857">不走捷径网，几毫秒搞定且 100% 不漏</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_graph">
+                  <rect x="496" y="142" width="248" height="72" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="620" y="170" text-anchor="middle" font-size="12" font-weight="700" fill="#78350f">3B. 走多层高速路网逐层找近邻</text>
+                  <text x="620" y="191" text-anchor="middle" font-size="10.5" fill="#b45309">节点稀疏时，改走同标签专属小路</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_out">
+                  <rect x="798" y="76" width="166" height="78" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="881" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="#0c4a6e">4. 返回最像 Top-K</text>
+                  <text x="881" y="128" text-anchor="middle" font-size="10.5" fill="#0369a1">既相关又有权限</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="s1_in"><strong>[1. 收到提问 + 权限条件]</strong> 请求里带着“问题转换成的那串数字”，以及后端鉴权解析出来的访问条件（如密级不超过 1、车间属于 WS-01）。</div>
+              <div data-step-detail="s1_est" style="display:none;"><strong>[2. 查标签目录估算]</strong> 数据库先不急着找相似，而是翻一下给业务标签提前建好的目录，快速判断“符合权限条件的文档到底有多少”。</div>
+              <div data-step-detail="s1_scan" style="display:none;"><strong>[3A. 全部拉出来逐条精确算分]</strong> 如果合格文档只有几百上千条，直接挨个算一遍相似度只要几毫秒，比走任何捷径网都稳妥，而且 100% 不会漏。</div>
+              <div data-step-detail="s1_graph" style="display:none;"><strong>[3B. 走多层高速路网逐层找近邻]</strong> 如果合格文档有几万到几十万条，就顺着提前修好的多层路网大步跳转逼近；如果大部分点被权限封住了，就改走同标签内部提前修好的“专属小路”。</div>
+              <div data-step-detail="s1_out" style="display:none;"><strong>[4. 返回最像 Top-K]</strong> 综合筛选后，稳稳返回最相似、且用户 100% 有权查看的前几条文档片段。</div>
+            </div>
+          </div>
+        </div>
+
+        <h3>本篇学习轻重地图</h3>
+        <ul>
+          <li><span class="tier-pill pill-red">面试必讲清</span> 什么是图和图索引、为什么多层高速路网能把百万级查询降到毫秒、附带标签与标签索引各自干什么、加权限过滤为什么会“断路”以及向量库怎么救回来。</li>
+          <li><span class="tier-pill pill-amber">理解会调即可</span> 建图和查询时的 3 个核心旋钮（每个点连几条线、建图多认真、查询看多少候选）、退化为精确全扫的阈值含义、同租户专属小路开关。</li>
+          <li><span class="tier-pill pill-green">了解即可</span> 底层概率抽签公式、距离计算的底层汇编加速指令、分布式分片一致性协议。</li>
+        </ul>
+      </section>
+
+      <!-- 第二节：图与图索引 -->
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 从零认识“图”和“图索引”：为什么不用熟悉的树，偏要用图？</h2>
+
+        <h3>2.1 先弄懂“图”是什么（跟柱状图、折线图没关系）</h3>
+        <ul>
+          <li><strong>为什么需要它？</strong> 现实里很多关系是<strong>网状、多对多</strong>的，硬塞进表格或“一对多”的树形菜单会很别扭。比如：“操作手册跟安全规范很像，跟巡检记录也有点像，安全规范又同时跟应急预案很像。”</li>
+          <li><strong>大白话定义：</strong> 计算机里的“图”（Graph），其实就是<strong>一堆“点”（Node/Vertex）和连接这些点的“线”（Edge）</strong>。每个点代表一条文档切片，两点间拉一条线，代表它们有某种关系（比如语义很像、或者两个地铁站直通）。</li>
+          <li><strong>5 份文档的小例子：</strong>
+            <code>全厂安全规范</code> — <code>一车间操作手册</code> — <code>二车间巡检记录</code>，同时 <code>一车间操作手册</code> 也连着 <code>密封圈更换指南</code>，<code>密封圈更换指南</code> 又连着 <code>保压测试标准</code>。这里没有谁是“老祖宗（根节点）”，也不是严格上下分级——<strong>谁和谁像，谁和谁就牵上线</strong>。</li>
+        </ul>
+
+        <h3>2.2 再弄懂“图索引”是什么（以及为什么 B+ 树在这里失灵）</h3>
+        <div class="compare-grid">
+          <div class="compare-box">
+            <div class="compare-title">你最熟的 MySQL B+ 树（1 维排队）</div>
+            <ul>
+              <li>数字、日期、字符串都能<strong>排成一条单列队伍</strong>（如 <code>1 &lt; 5 &lt; 10 &lt; 28</code>）。</li>
+              <li>查 <code>18</code> 时，看一眼中间值就能直接砍掉一半候选，飞快锁定目标。</li>
+            </ul>
+          </div>
+          <div class="compare-box good">
+            <div class="compare-title">向量为什么必须改用“图索引”？</div>
+            <ul>
+              <li>一段话的向量有 <strong>1024 个小数</strong>，没法排成一条单列队伍——谁大谁小？B+ 树根本不知道往左砍还是往右砍。</li>
+              <li><strong>图索引（Graph Index）</strong>在入库时提前帮每个向量拉好“<strong>熟人关系网</strong>”：谁和谁意思像就牵一条线，查的时候顺着熟人介绍跳过去。</li>
+            </ul>
+          </div>
+        </div>
+
+        <p><strong>极简 4 步文字小例子</strong>（想象你在陌生小区找“张伟家”，没有门牌目录）：</p>
+        <ol>
+          <li>你站在门口 <code>P1</code>，问 <code>P1</code> 的 3 个熟人谁离张伟更近 → 熟人指了 <code>P14</code>；</li>
+          <li>走到 <code>P14</code>，再问 <code>P14</code> 的熟人谁更近 → 指向了 <code>P52</code>；</li>
+          <li>走到 <code>P52</code>，再问一圈 → 指向了 <code>P87</code>；</li>
+          <li>到了 <code>P87</code> 一问，周围所有熟人都比 <code>P87</code> 远了 → 停下！<code>P87</code> 就是最近邻居。</li>
+        </ol>
+        <div class="callout warn">
+          <div class="callout-title">留一个伏笔：单层图还有瓶颈</div>
+          <p style="margin:0;">100 户的小区这么问 4 步就到了；但如果是 <strong>100 万个点</strong>挤在同一张平面网里，从“北门”一步步问到“南门”，可能还是要问几百上千次——怎么办？看第 3 节！</p>
+        </div>
+      </section>
+
+      <!-- 第三节：HNSW -->
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">3</span> 彻底听懂 HNSW：把“高铁换乘思路”装进图索引</h2>
+
+        <h3>3.1 生活比喻：从北京去广州某条巷子的 38 号</h3>
+        <p>你会从北京街头开始逢人问路、徒步走到广州吗？不会！你会天然分成 <strong>3 层赶路</strong>：</p>
+        <ul>
+          <li><strong>第 2 层（高铁 / 航班网）</strong>：全中国只有极少数大城市有站，<strong>站稀、跨步极大</strong>，一趟高铁直接从北京落到广州。</li>
+          <li><strong>第 1 层（城市地铁网）</strong>：站点变多，范围缩到广州市内，几站地铁跨到天河区附近。</li>
+          <li><strong>第 0 层（街道小巷网）</strong>：<strong>所有门牌号都在这一层</strong>，密密麻麻。出地铁口后在周围几条巷子仔细找，精准命中 38 号。</li>
+        </ul>
+
+        <h3>3.2 正式亮出学名：<code>HNSW</code> 与 <code>ANN</code></h3>
+        <ul>
+          <li><strong><code>HNSW</code>（Hierarchical Navigable Small World，分层可导航小世界图）</strong>：
+            <ul>
+              <li><strong><code>H</code>（分层）</strong>：上面的高铁层 → 地铁层 → 小巷层，把百万级查询的跳数压到“十几到几十步”（对数级增长）。</li>
+              <li><strong><code>NSW</code>（可导航小世界）</strong>：借用社会学“<strong>六度分隔</strong>”现象——每人既认识几个<strong>附近的朋友</strong>（保证局部找得细），又偶尔认识一两个<strong>远方朋友</strong>（保证大跨步不绕远）。</li>
+            </ul>
+          </li>
+          <li><strong><code>ANN</code>（Approximate Nearest Neighbor，近似最近邻）</strong>：顺着熟人跳有没有可能刚好错过一条绝密近道、漏掉绝对第 1 名？<strong>有可能！</strong>但工程上它能用 <strong>1%～5% 的极小召回损失（通常仍保住 95%～99%）</strong>，换来 <strong>几十到几百倍的速度飞跃</strong>，非常划算。</li>
+        </ul>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🚄 HNSW 三层跳步示意图（高铁 → 地铁 → 小巷，点击各层查看发生的事）</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 920 340" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-hnsw-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+                  </marker>
+                </defs>
+                <!-- 层背景框 -->
+                <rect x="20" y="20" width="880" height="80" rx="10" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1.5"/>
+                <rect x="20" y="130" width="880" height="80" rx="10" fill="#f0f9ff" stroke="#bae6fd" stroke-width="1.5"/>
+                <rect x="20" y="240" width="880" height="80" rx="10" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.5"/>
+
+                <text x="42" y="54" font-size="12" font-weight="800" fill="#312e81">Layer 2</text>
+                <text x="42" y="72" font-size="10.5" fill="#4338ca">高铁层（极稀疏）</text>
+                <text x="42" y="164" font-size="12" font-weight="800" fill="#0c4a6e">Layer 1</text>
+                <text x="42" y="182" font-size="10.5" fill="#0369a1">地铁层（较稀疏）</text>
+                <text x="42" y="274" font-size="12" font-weight="800" fill="#064e3b">Layer 0</text>
+                <text x="42" y="292" font-size="10.5" fill="#047857">小巷层（全量节点）</text>
+
+                <!-- 灰色背景连线 -->
+                <line x1="210" y1="60" x2="540" y2="60" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="5 4"/>
+                <line x1="210" y1="170" x2="360" y2="170" stroke="#94a3b8" stroke-width="1.5"/>
+                <line x1="360" y1="170" x2="540" y2="170" stroke="#94a3b8" stroke-width="1.5"/>
+                <line x1="540" y1="170" x2="720" y2="170" stroke="#94a3b8" stroke-width="1.5"/>
+                <line x1="180" y1="280" x2="260" y2="280" stroke="#94a3b8" stroke-width="1.3"/>
+                <line x1="260" y1="280" x2="360" y2="280" stroke="#94a3b8" stroke-width="1.3"/>
+                <line x1="360" y1="280" x2="450" y2="280" stroke="#94a3b8" stroke-width="1.3"/>
+                <line x1="450" y1="280" x2="540" y2="280" stroke="#94a3b8" stroke-width="1.3"/>
+                <line x1="540" y1="280" x2="630" y2="280" stroke="#94a3b8" stroke-width="1.3"/>
+                <line x1="630" y1="280" x2="720" y2="280" stroke="#94a3b8" stroke-width="1.3"/>
+                <line x1="720" y1="280" x2="810" y2="280" stroke="#94a3b8" stroke-width="1.3"/>
+
+                <!-- 绿色真实查询路径 -->
+                <line x1="226" y1="60" x2="520" y2="60" stroke="#059669" stroke-width="3" marker-end="url(#arr-hnsw-g)"/>
+                <line x1="540" y1="76" x2="540" y2="152" stroke="#059669" stroke-width="2.5" stroke-dasharray="4 3" marker-end="url(#arr-hnsw-g)"/>
+                <line x1="556" y1="170" x2="700" y2="170" stroke="#059669" stroke-width="3" marker-end="url(#arr-hnsw-g)"/>
+                <line x1="720" y1="186" x2="720" y2="262" stroke="#059669" stroke-width="2.5" stroke-dasharray="4 3" marker-end="url(#arr-hnsw-g)"/>
+                <line x1="736" y1="280" x2="792" y2="280" stroke="#059669" stroke-width="3" marker-end="url(#arr-hnsw-g)"/>
+
+                <!-- 普通背景节点 -->
+                <circle cx="210" cy="170" r="10" fill="#cbd5e1" stroke="#64748b"/>
+                <circle cx="360" cy="170" r="10" fill="#cbd5e1" stroke="#64748b"/>
+                <circle cx="180" cy="280" r="9" fill="#cbd5e1" stroke="#64748b"/>
+                <circle cx="260" cy="280" r="9" fill="#cbd5e1" stroke="#64748b"/>
+                <circle cx="360" cy="280" r="9" fill="#cbd5e1" stroke="#64748b"/>
+                <circle cx="450" cy="280" r="9" fill="#cbd5e1" stroke="#64748b"/>
+                <circle cx="540" cy="280" r="9" fill="#cbd5e1" stroke="#64748b"/>
+                <circle cx="630" cy="280" r="9" fill="#cbd5e1" stroke="#64748b"/>
+
+                <!-- 可点击关键节点 -->
+                <g class="svg-node" data-step="l2_entry">
+                  <circle cx="210" cy="60" r="16" fill="#4f46e5" stroke="#312e81" stroke-width="2"/>
+                  <text x="210" y="64" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">起点</text>
+                  <text x="210" y="37" text-anchor="middle" font-size="10" fill="#312e81" font-weight="700">入口节点 (北京)</text>
+                </g>
+
+                <g class="svg-node" data-step="l2_jump">
+                  <circle cx="540" cy="60" r="16" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+                  <text x="540" y="64" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">中转</text>
+                  <text x="540" y="37" text-anchor="middle" font-size="10" fill="#064e3b" font-weight="700">大步跳近 (广州南)</text>
+                </g>
+
+                <g class="svg-node" data-step="l1_hop">
+                  <circle cx="540" cy="170" r="14" fill="#0284c7" stroke="#0c4a6e" stroke-width="2"/>
+                  <circle cx="720" cy="170" r="14" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+                  <text x="630" y="155" text-anchor="middle" font-size="10" fill="#0369a1" font-weight="700">地铁中步逼近 (天河区)</text>
+                </g>
+
+                <g class="svg-node" data-step="l0_hit">
+                  <circle cx="720" cy="280" r="13" fill="#0284c7" stroke="#0c4a6e" stroke-width="2"/>
+                  <circle cx="810" cy="280" r="17" fill="#dc2626" stroke="#7f1d1d" stroke-width="2.2"/>
+                  <text x="810" y="284" text-anchor="middle" font-size="9.5" font-weight="700" fill="#fff">命中</text>
+                  <text x="810" y="311" text-anchor="middle" font-size="10" fill="#7f1d1d" font-weight="700">38 号目标 Top-K</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="l2_entry"><strong>[Layer 2 · 顶层入口]</strong> 查询一律从最顶层（节点最少的一层）开始出发，此时跨步距离最长。</div>
+              <div data-step-detail="l2_jump" style="display:none;"><strong>[Layer 2 · 贪心大跨步]</strong> 只要邻居比自己更近就跳过去；发现周围邻居都比自己远时，说明本层已到最近处，垂直降到 Layer 1。</div>
+              <div data-step-detail="l1_hop" style="display:none;"><strong>[Layer 1 · 中步收敛]</strong> 站稳上一层落点继续往近处跳，步子变小但范围大大缩小，收敛后垂直降到 Layer 0。</div>
+              <div data-step-detail="l0_hit" style="display:none;"><strong>[Layer 0 · 维护候选笔记本精搜]</strong> 全量文档都在这一层。算法带一个小笔记本（大小就是 <code>hnsw_ef</code>）记下附近候选并不断更新，最后交出最像的前 K 名。</div>
+            </div>
+          </div>
+        </div>
+
+        <h3>3.3 新文档入库时怎么建图？（3 步，不用记公式）</h3>
+        <ol>
+          <li><strong>抛硬币决定它能修到第几层</strong>：绝大多数点只会待在第 0 层；一小部分幸运儿升到第 1 层；极少数升到第 2 层甚至更高。这就天然保证了“越往上越稀疏”。</li>
+          <li><strong>从顶层往下逐层找邻居</strong>：拿新点走一遍上面的找路过程，算出它在每一层离哪些旧点最近。</li>
+          <li><strong>在每一层双向牵线</strong>：从它抽中的最高层一路往下到第 0 层，跟最近邻居互相连线；若某个老点连线超上限，就挑“方向分散、最有代表性”的几条保留。</li>
+        </ol>
+
+        <h3>3.4 最常调的 3 个旋钮（已核验 <code>qdrant-client 1.20.1</code>）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>参数名</th>
+              <th>设置时机</th>
+              <th>大白话含义</th>
+              <th>调大后的效果与代价</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>m</code></td>
+              <td>建集合时（<code>HnswConfigDiff</code>，服务端默认通常 <code>16</code>）</td>
+              <td><strong>每个点最多牵几条邻居线</strong>（熟人网修多密）</td>
+              <td>召回更稳、不易断路；但<strong>内存占用明显变大</strong>、建图更慢</td>
+            </tr>
+            <tr>
+              <td><code>ef_construct</code></td>
+              <td>建集合时（<code>HnswConfigDiff</code>，服务端默认通常 <code>100</code>）</td>
+              <td><strong>修路建图时愿意花多大精力挑邻居</strong>（施工多认真）</td>
+              <td>路网质量更好、查询更准；但<strong>离线入库变慢</strong>（<strong>不额外吃内存</strong>）</td>
+            </tr>
+            <tr>
+              <td><code>hnsw_ef</code></td>
+              <td><strong>每次查询时</strong>（<code>SearchParams</code>）</td>
+              <td><strong>第 0 层随身小笔记本记多少候选点</strong>（找路多仔细）</td>
+              <td>召回立刻变高（线上随时可调免重建）；但<strong>单次查询延迟略升</strong></td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout info">
+          <div class="callout-title">一句话记忆口诀</div>
+          <p style="margin:0;"><code>m</code> 管“<strong>修几条路（吃内存）</strong>”，<code>ef_construct</code> 管“<strong>修路多认真（吃入库时间）</strong>”，<code>hnsw_ef</code> 管“<strong>找路多仔细（吃查询延迟）</strong>”。</p>
+        </div>
+      </section>
+
+      <!-- 第四节：Payload 与 Payload Index -->
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 解开第二个疑惑：Payload 不是 HTTP 请求载荷吗？向量库里的 Payload 和 Payload Index 是什么？</h2>
+
+        <h3>4.1 为什么两处都叫 Payload？</h3>
+        <p>“Payload”的原意是<strong>“有效载荷”</strong>——火箭上，燃料外壳是运载工具，真正送上天的<strong>卫星</strong>叫 Payload；HTTP 协议里，请求头是信封邮戳，真正装的<strong>业务 JSON 数据</strong>叫 Payload。同理，在 Qdrant 里，一条记录（叫 <strong><code>Point</code> 点位</strong>）有 3 部分：</p>
+        <ul>
+          <li><code>id</code>：唯一编号（信封编号）；</li>
+          <li><code>vector</code>：那串 1024 个小数（跑图索引算相似度专用）；</li>
+          <li><strong><code>payload</code></strong>：<strong>顺手挂在向量旁边、供你过滤和展示的业务标签卡片</strong>（Milvus / Chroma 等库常叫它 <code>Metadata</code>，完全是一回事）。</li>
+        </ul>
+
+        <div class="code-wrap">
+          <div class="code-header">
+            <span>Qdrant 里 1 条 Point 的真实长相（JSON 示例）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="json">{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "vector": [0.012, -0.084, 0.219, "...共 1024 个小数"],
+  "payload": {
+    "doc_id": "sop-jsg1600-v2",
+    "title": "一车间公开操作手册",
+    "page_no": 4,
+    "clearance_rank": 1,
+    "workshop_scope": "WS-01"
+  }
+}</code></pre>
+        </div>
+
+        <h3>4.2 那 <code>Payload Index</code>（载荷索引）又是什么？</h3>
+        <ul>
+          <li><strong>为什么需要它？</strong> 没建索引时，每次过滤 <code>workshop_scope == "WS-01"</code> 且 <code>clearance_rank &lt;= 3</code>，向量库就得把 100 万张 JSON 小卡片逐张拆开看一遍，不仅慢，还没法快速估算“到底有多少条合格文档”。</li>
+          <li><strong>大白话定义：</strong> <code>Payload Index</code> 就是你在 MySQL 里天天建的<strong>“普通字段索引”</strong>，只不过建在向量库里的那些业务标签字段上。</li>
+          <li><strong>两个最常用的例子：</strong>
+            <ol>
+              <li><strong>关键词索引（<code>KeywordIndexParams</code>）</strong>：适合车间号、部门、文档 ID 等<strong>精确匹配</strong>。底层类似目录映射：<code>"WS-01" → [P1, P4, P9, ...]</code>，<code>"WS-02" → [P2, P7, P11, ...]</code>，翻到那一行瞬间拿到名单。</li>
+              <li><strong>整数范围索引（<code>IntegerIndexParams</code>）</strong>：适合密级数字（<code>1..4</code>）、时间戳等<strong>比大小</strong>字段。底层排好序，查询 <code>clearance_rank &lt;= 3</code> 时一把框出所有合格编号。<code>qdrant-client 1.20.1</code> 支持两个开关：<code>lookup</code>（精确 <code>==</code>，默认 <code>True</code>）和 <code>range</code>（范围 <code>&lt;= / &gt;=</code>，默认 <code>True</code>）；只做范围查询时可设 <code>lookup=False</code> 省内存。</li>
+            </ol>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 第五节：Filterable HNSW -->
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">5</span> 终极合体：什么是 Filterable HNSW？为什么加过滤会“断路”，Qdrant 怎么救回来？</h2>
+
+        <h3>5.1 痛点现场：100 个点里封了 95 个，图直接碎成孤岛</h3>
+        <p>假设全库 100 个文档切片里，只有 <strong>5 个绿点</strong>是当前普通员工有权看的，剩下 <strong>95 个红点</strong>全无权限。普通 HNSW 建图时压根不知道“权限”这回事，它只管把语义像的点连起来——结果绿点 A 的熟人全被红点占据！一加过滤封掉红点，就会发生<strong>图断裂（Graph Fragmentation）</strong>：绿点之间彻底失联，要么提前卡死<strong>召回率暴跌</strong>，要么踩着红点绕远路导致<strong>延迟飙升</strong>。</p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🔀 对比图：普通 HNSW 加过滤断路 vs Filterable HNSW 同标签直连</span>
+            <span class="tier-pill pill-blue">👆 点击左右图查看机制</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 920 250" xmlns="http://www.w3.org/2000/svg">
+                <!-- 左图：普通 HNSW -->
+                <g class="svg-node" data-step="cmp_bad">
+                  <rect x="20" y="16" width="420" height="218" rx="12" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.8"/>
+                  <text x="230" y="42" text-anchor="middle" font-size="13" font-weight="800" fill="#991b1b">❌ 普通 HNSW 加严苛过滤（图断裂）</text>
+                  <line x1="100" y1="110" x2="210" y2="85" stroke="#94a3b8" stroke-width="2"/>
+                  <line x1="100" y1="110" x2="205" y2="150" stroke="#94a3b8" stroke-width="2"/>
+                  <line x1="210" y1="85" x2="310" y2="120" stroke="#94a3b8" stroke-width="2"/>
+                  <line x1="205" y1="150" x2="310" y2="120" stroke="#94a3b8" stroke-width="2"/>
+                  <line x1="310" y1="120" x2="365" y2="175" stroke="#94a3b8" stroke-width="2"/>
+                  <line x1="100" y1="110" x2="145" y2="185" stroke="#94a3b8" stroke-width="2"/>
+
+                  <circle cx="100" cy="110" r="15" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+                  <text x="100" y="114" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">A</text>
+                  <circle cx="365" cy="175" r="15" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+                  <text x="365" y="179" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">B</text>
+
+                  <circle cx="210" cy="85" r="13" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5"/>
+                  <text x="210" y="89" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">×</text>
+                  <circle cx="205" cy="150" r="13" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5"/>
+                  <text x="205" y="154" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">×</text>
+                  <circle cx="310" cy="120" r="13" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5"/>
+                  <text x="310" y="124" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">×</text>
+                  <circle cx="145" cy="185" r="13" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5"/>
+                  <text x="145" y="189" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">×</text>
+                  <text x="230" y="216" text-anchor="middle" font-size="11" fill="#7f1d1d">红点全被封锁，绿点 A 根本走不到绿点 B！</text>
+                </g>
+
+                <!-- 右图：Filterable HNSW -->
+                <g class="svg-node" data-step="cmp_good">
+                  <rect x="480" y="16" width="420" height="218" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.8"/>
+                  <text x="690" y="42" text-anchor="middle" font-size="13" font-weight="800" fill="#065f46">✅ Filterable HNSW（同标签补修绿线）</text>
+                  <!-- 背景灰线 -->
+                  <line x1="560" y1="110" x2="670" y2="85" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 3"/>
+                  <line x1="670" y1="85" x2="770" y2="120" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 3"/>
+                  <!-- 专属绿线 -->
+                  <path d="M 572 120 Q 690 212 813 179" fill="none" stroke="#059669" stroke-width="3.2"/>
+                  <line x1="560" y1="110" x2="690" y2="145" stroke="#059669" stroke-width="2.6"/>
+                  <line x1="690" y1="145" x2="825" y2="175" stroke="#059669" stroke-width="2.6"/>
+
+                  <circle cx="560" cy="110" r="15" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+                  <text x="560" y="114" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">A</text>
+                  <circle cx="690" cy="145" r="15" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+                  <text x="690" y="149" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">C</text>
+                  <circle cx="825" cy="175" r="15" fill="#059669" stroke="#064e3b" stroke-width="2"/>
+                  <text x="825" y="179" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">B</text>
+
+                  <circle cx="670" cy="85" r="12" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5" opacity="0.65"/>
+                  <circle cx="770" cy="120" r="12" fill="#dc2626" stroke="#7f1d1d" stroke-width="1.5" opacity="0.65"/>
+                  <text x="690" y="216" text-anchor="middle" font-size="11" fill="#065f46">顺着 payload_m 专属绿线，照样直达 A → C → B！</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="cmp_bad"><strong>[普通 HNSW 加过滤]</strong> 建图时没看权限标签，绿点 A 周围全连着无权限的红点。查询封锁红点后，绿点 A 变成孤岛，要么搜漏绿点 B，要么浪费大量步数在红点间打转。</div>
+              <div data-step-detail="cmp_good" style="display:none;"><strong>[Filterable HNSW]</strong> 建索引时根据已创建的 Payload Index，在拥有相同标签值的绿点内部额外补修一批“内部专属小路”（边数由 <code>payload_m</code> 控制）。就算 95% 红点全被封死，绿点内部依然四通八达。</div>
+            </div>
+          </div>
+        </div>
+
+        <h3>5.2 Qdrant 查询规划器的 3 路智能应对</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>符合过滤条件的占比 / 规模</th>
+              <th>Qdrant 实际怎么搜？</th>
+              <th>为什么这样最划算？</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>极少</strong>（低于 <code>full_scan_threshold</code>，单位 KB，<code>1 KB = 1 条 256 维 FP32 向量</code>）</td>
+              <td><strong>退化为暴力精确全扫</strong>（跳过图索引）</td>
+              <td>合格量就几百几千条，直接全算一遍只要几毫秒，<strong>100% 不漏召回</strong></td>
+            </tr>
+            <tr>
+              <td><strong>很高</strong>（如 70% 以上都放行）</td>
+              <td><strong>正常走全局 HNSW 主图</strong>，遇到个别红点跳过</td>
+              <td>主干道几乎没被封，顺畅又快</td>
+            </tr>
+            <tr>
+              <td><strong>中间敏感带</strong>（如 5%～30%，总量也不算极小）</td>
+              <td><strong>启用 <code>Filterable HNSW</code></strong>（同标签补修子图 <code>payload_m</code>）</td>
+              <td>全扫嫌慢、主图易断，靠同标签专属小路稳保召回与低延迟</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>5.3 多租户 SaaS 进阶开关与 2 条踩坑提醒</h3>
+        <ul>
+          <li><strong>极致优化组合（<code>m=0, payload_m=16</code> + <code>is_tenant=True</code>）</strong>：如果 <strong>100% 的查询都必须带 <code>tenant_id</code></strong>，可以直接设 <code>m=0</code> 关掉全局主图（<code>qdrant-client 1.20.1</code> 源码说明确认：只要 <code>payload_m &gt; 0</code>，已开启 HNSW 的 Payload 字段仍会构建子图），并给租户字段开 <code>is_tenant=True</code> 让同租户数据在磁盘上物理挨着放、缓存命中率更高。<em>但若仍有跨租户全局查询，务必保留正常的 <code>m=16</code>！</em></li>
+          <li><strong>踩坑 1：先建 Payload Index，再大批量灌数据</strong>，否则需触发索引重建才能让局部子图生效。</li>
+          <li><strong>踩坑 2：本地内存模式不代表真实性能</strong>——<code>QdrantClient(":memory:")</code> 会打印警告提示载荷索引在本地模式不加速，压测必须连 Docker / 远程 Server 版 Qdrant。</li>
+        </ul>
+      </section>
+
+      <!-- 第六节：选型对比 + 面试话术 + 自测 -->
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 收束：主流向量库对比、工程师分工与面试 3 分钟通关话术</h2>
+
+        <h3>6.1 三大主流向量库怎么解决“带过滤的向量搜索”？</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>向量数据库</th>
+              <th>开源协议</th>
+              <th>过滤 + 向量搜索主流做法</th>
+              <th>典型适用场景</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Qdrant</strong></td>
+              <td>Apache-2.0（商用友好）</td>
+              <td><code>Filterable HNSW</code>（<code>payload_m</code> 局部子图）+ 小集全扫 + <code>is_tenant</code></td>
+              <td>中大型企业知识库、多租户 SaaS 过滤强需求</td>
+            </tr>
+            <tr>
+              <td><strong>Milvus</strong></td>
+              <td>Apache-2.0（商用友好）</td>
+              <td>标量倒排/位图过滤 + 分区键（Partition Key）隔离</td>
+              <td>十亿级大型分布式集群底座</td>
+            </tr>
+            <tr>
+              <td><strong>pgvector（0.8+）</strong></td>
+              <td>PostgreSQL License（商用友好）</td>
+              <td>0.8+ 引入 <strong>Iterative Index Scans</strong>（凑不够 Top-K 自动继续翻图）</td>
+              <td>已有 Postgres 且规模 &lt; 100 万、看重少运维与事务一致</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>6.2 工程师真实分工</h3>
+        <ul>
+          <li><strong>向量库底层自己干</strong>：HNSW 多层图构建、邻居裁剪、同标签子图维护、SIMD 距离计算、查询规划器与落盘管理——<strong>绝不自己手写图索引轮子。</strong></li>
+          <li><strong>AI 应用 / FDE 工程师干</strong>：① 提前设计并创建合适的 <code>Payload Index</code>；② 在单集合逻辑隔离 / <code>is_tenant</code> 分区聚合 / 按客户独立集合之间做选型；③ 加过滤掉召回或变慢时快速定位根因。</li>
+        </ul>
+
+        <h3>6.3 面试 3 分钟通关话术（可直接照着讲）</h3>
+        <div class="script-box">
+          <p><strong>① 为什么用 HNSW？</strong> 向量是上千维小数，排不了单列序，MySQL B+ 树失效；百万条暴力全扫又太慢。所以用分层图索引 <strong>HNSW</strong>——像“高铁 → 地铁 → 小巷”一样，高层稀疏跨步大，底层包含全量点找得细。用 1%～5% 的近似误差换来几十到几百倍速度提升。最常调 3 个参数：<code>m</code>（连几条线，吃内存）、<code>ef_construct</code>（建图多认真，吃入库时间）、<code>hnsw_ef</code>（查询带多大候选池，吃延迟换召回）。</p>
+          <p><strong>② Payload 和 Payload Index 是什么？</strong> 借用了“有效载荷”这个词，跟 HTTP 请求体无关，就是<strong>向量旁边的业务元数据 JSON</strong>（车间、密级、页码、租户 ID）。<code>Payload Index</code> 就是建在这些字段上的普通索引（如 <code>KEYWORD</code> 和 <code>INTEGER</code> 范围索引），避免扫全库 JSON，也帮查询规划器估算命中量。</p>
+          <p><strong>③ Filterable HNSW 解决什么问题？</strong> 严苛过滤（如只放行 5%）会封死全局图里 95% 的节点，造成<strong>图断裂</strong>、漏召回或延迟飙升。Qdrant 靠三招组合解决：极小结果集（低于 <code>full_scan_threshold</code>）直接<strong>精确全扫</strong>；高比例放行正常走主图；中间敏感带靠 <strong><code>Filterable HNSW</code> 在建索引时为已索引 Payload 字段补修“同标签局部子图”</strong>（由 <code>payload_m</code> 控制），确保同权限内部依然连通。</p>
+          <p><strong>④ 多租户 SaaS 怎么进一步优化？</strong> 100% 查询都带 <code>tenant_id</code> 时，可设 <code>m=0, payload_m=16</code> 关掉全局主图，只留租户独立子图，再开 <code>is_tenant=True</code> 让同租户数据磁盘物理聚合。</p>
+        </div>
+
+        <h3>6.4 自我检测（2 道选择题 + 4 道面试追问）</h3>
+
+        <div class="quiz-card">
+          <div class="quiz-q">自测 1：你把一个向量库的 <code>ef_construct</code> 从 100 调到了 200，但其他参数不变，最直接会发生什么？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 向量库运行内存占用直接翻倍</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 离线入库建图变慢，但图质量更高、查询召回更稳，且不额外吃内存</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 自动关闭全局主图，变成按租户独立子图</button>
+          </div>
+          <div class="quiz-explain">解析：<code>ef_construct</code> 只控制“建图时愿意看多少候选邻居”，影响离线建图耗时和最终路网质量，不增加每个节点的连边数（真正吃内存的是 <code>m</code>）。</div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">自测 2：在 Qdrant 里做“只有 1% 数据能看到”的部门过滤，为什么 <code>Filterable HNSW</code> 比普通 HNSW 更稳？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 它把所有文档原文都塞进了 MySQL B+ 树</button>
+            <button class="quiz-opt" type="button" data-correct="false">B. 它直接忽略权限条件先搜全库再删掉无权文档</button>
+            <button class="quiz-opt" type="button" data-correct="true">C. 它按已索引的 Payload 字段在同标签节点内部补修专属子图（<code>payload_m</code>），且极小结果集可自动切回精确全扫</button>
+          </div>
+          <div class="quiz-explain">解析：先搜再删是后过滤，会误杀并有泄密风险。<code>Filterable HNSW</code> 提前按同标签修好内部连边，防止红点封路造成图断裂；命中小到阈值以下时则直接退化精确全扫，100% 不漏召回。</div>
+        </div>
+
+        <details class="tier-lookup" style="margin-top:14px;margin-bottom:10px;">
+          <summary><strong>追问 1：</strong>为什么不用 B+ 树存向量，而要费劲用 HNSW 图索引？</summary>
+          <div class="tier-lookup-body">B+ 树依赖一维全序（谁大谁小一目了然），每次比较砍一半；1024 维向量是高维坐标，排不了单列序，B+ 树失效。图索引提前连好相似邻居网，靠邻居接力逼近；HNSW 再加分层（高层大跳、底层精搜），把百万级查询压到毫秒级。</div>
+        </details>
+        <details class="tier-lookup" style="margin-bottom:10px;">
+          <summary><strong>追问 2：</strong>线上加部门过滤后小部门召回暴跌，按什么顺序排查？</summary>
+          <div class="tier-lookup-body">① 检查过滤字段是否真建了 Payload Index（是否先建索引后灌数据或已重建）；② 确认跑在服务端模式而非内存模式；③ 看 <code>payload_m</code> 有没有误设成 <code>0</code>；④ 强租户隔离场景考虑 <code>is_tenant=True</code>，或临时调高 <code>hnsw_ef</code> / <code>exact=True</code> 做对照。</div>
+        </details>
+        <details class="tier-lookup" style="margin-bottom:10px;">
+          <summary><strong>追问 3：</strong>把 <code>full_scan_threshold</code> 调得特别大行不行？反正精确全扫 100% 准！</summary>
+          <div class="tier-lookup-body">不行。小集（几千条）全扫又快又准；若阈值过大导致 10 万～50 万条也走全扫，每次请求都要暴力算几百 MB 向量，CPU 和内存带宽被打爆、延迟飙到几百毫秒甚至超时。阈值应卡在“全扫只需几毫秒”的甜点区间。</div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>追问 4：</strong>多租户设 <code>m=0, payload_m=16</code> 有什么隐藏前提？</summary>
+          <div class="tier-lookup-body">前提是 <strong>100% 查询都会带已建索引的过滤条件</strong>（如 <code>tenant_id == X</code>）。因为 <code>m=0</code> 关掉了全局主图，若还存在跨租户全局无过滤搜索，就会失去主图加速而退化。</div>
+        </details>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="../day16/01_qdrant_deployment_and_vector_storage.html">← 回看：Day 16 Qdrant 与双轨存储</a>
+        <a class="footer-btn" href="./01_rbac_metadata_filtering.md">继续读：Day 19 RBAC 权限隔离 (.md) →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+</body>
+</html>

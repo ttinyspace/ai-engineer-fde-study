@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 16 - 01｜切好的父子块存哪儿才能“毫秒搜到”？Qdrant 部署、HNSW 原理与双轨存储设计</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .calc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      padding: 16px 18px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+    .calc-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.88rem;
+      color: var(--text-strong);
+      font-weight: 600;
+    }
+    .calc-field input,
+    .calc-field select {
+      padding: 8px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-soft);
+      color: var(--text-strong);
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+    }
+    .calc-result-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      padding: 16px 18px;
+      background: var(--bg-soft);
+    }
+    .calc-metric {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px 14px;
+    }
+    .calc-metric .lbl {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .calc-metric .val {
+      font-family: var(--font-mono);
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .calc-metric .sub {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 3px;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day15/01_chunking_strategies_and_metadata.html">Day 15 切分</a>
+        <a class="nav-pill active" href="./01_qdrant_deployment_and_vector_storage.html">01 Qdrant 与双轨存储</a>
+        <a class="nav-pill" href="./02_async_embedding_and_native_rag_pipeline.html">02 异步入库与原生 RAG</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 16 · 01（【实战级】向量库部署选型 + 【手写级】双轨存储架构）</span>
+        </div>
+        <h1>切好的父子块存哪儿才能“毫秒搜到”？Qdrant 部署、HNSW 原理与双轨存储设计</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 已核验 / ⏳ 待对齐【核验回执】</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本机 <code>.venv</code> 已安装 <strong><code>qdrant-client 1.20.1</code></strong> 与 <strong><code>openai 3.62.2</code></strong>，所有 <code>AsyncQdrantClient</code> 接口（<code>collection_exists</code>、<code>create_collection</code>、<code>create_payload_index</code>、<code>upsert</code>、<code>delete</code>、<code>query_points</code>、<code>count</code>）已在 <code>:memory:</code> 与本地落盘 <code>path=</code> 模式下通过真实样本实跑、<code>uv run pytest</code>（35/35 全过）与 <code>uv run ruff check</code>（0 告警）。<br/>
+            <strong>⏳ 待对齐：</strong>本机暂未安装 Docker CLI，<code>docker-compose.qdrant.yml</code> 的 <code>docker compose up -d</code> 启动与健康检查<strong>待本机安装 Docker 后验证</strong>；开发阶段可先用 <code>AsyncQdrantClient(path="./data/qdrant_local")</code> 本地落盘无缝跑通。
+          </p>
+        </div>
+        <p class="hero-lead">
+          <strong>30 秒前情回忆：</strong>昨天（Day 15）我们零框架手写了 <code>ParentChildChunker</code>，产出了大块 <code>ParentChunk</code>（完整章节/整表，带 <code>parent_id</code>）和小块 <code>ChildChunk</code>（带确定性 <code>uuid5</code>、检索头 <code>embedding_text</code>、干净原文 <code>raw_text</code>、页码坐标与二维权限标签）。今天顺着一条线讲透：<strong>普通数据库为什么扛不住向量搜索 → 双轨存储与增量入库全流程 → HNSW / Qdrant 核心机制与最新版真实避坑 → 主流 4 大向量库对比与宿主机内存实账</strong>。
+        </p>
+        <div class="meta-row">
+          <span>📁 部署模板：<code>stage2_code/docker-compose.qdrant.yml</code></span>
+          <span>🧩 增量配置：<code>stage2_code/src/solar_cz_ai/core/config.py</code></span>
+          <span>📄 同名笔记：<a href="./01_qdrant_deployment_and_vector_storage.md">01_qdrant_deployment_and_vector_storage.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 为什么不能直接丢进 MySQL？先看痛点与双轨入库全流程</h2>
+        <ol style="margin-top:0;">
+          <li><strong>几十万条向量做全表扫描（延迟爆炸）</strong>：MySQL 的 B+ 树索引对“找最相似的 1024 维浮点数数组”完全无能为力，只能全表扫逐条算距离，查询卡成几秒甚至超时；</li>
+          <li><strong>把 1200 tokens 的大父块也塞进向量库内存（白烧钱）</strong>：向量库索引尽量常驻内存，塞入不参与算相似度的父块原文，会让内存成本白白翻 3～5 倍；</li>
+          <li><strong>文档改短重灌，光靠 <code>upsert</code> 会残留“幽灵脏切片”</strong>：SOP 从 30 块删成 15 块后，仅覆盖写入 <code>0..14</code>，老版本的 <code>15..29</code> 依然赖在库里污染线上问答！</li>
+        </ol>
+
+        <h3>1.1 传统单表硬塞 vs 企业标准双轨增量存储</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th>传统单表硬塞做法</th>
+              <th>企业标准“双轨存储 + 文档级增量”架构</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>向量与全文分工</strong></td>
+              <td>把长文本和向量揉进同一个库</td>
+              <td><strong>Qdrant 只存 <code>ChildChunk</code> 向量 + 轻量元数据/干净原文</strong>；<strong>SQLite/Postgres 存 <code>ParentChunk</code> 全文 + 文档哈希台账</strong></td>
+            </tr>
+            <tr>
+              <td><strong>检索方式</strong></td>
+              <td>暴力逐条比对或单纯 <code>LIKE</code></td>
+              <td><strong>HNSW 近似最近邻索引</strong>（毫秒级找 Top-K）+ <strong>Payload 索引</strong>（加速删旧与权限预过滤）</td>
+            </tr>
+            <tr>
+              <td><strong>文档更新策略</strong></td>
+              <td>全量重建或只覆盖不删多余老块</td>
+              <td><strong>先算 SHA-256 指纹 → 没变直接跳过 → 变了先算完新向量 → 再按 <code>doc_id</code> 删旧点 → 写入新点</strong></td>
+            </tr>
+            <tr>
+              <td><strong>本地无 Docker 体验</strong></td>
+              <td>必须先折腾重型中间件</td>
+              <td><strong><code>qdrant-client</code> 原生支持 <code>:memory:</code> 与 <code>path=</code> 本地落盘</strong>，开发与生产仅差一行连接参数</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 离线双轨安全增量入库流程图（含关键 Yes/No 分支）</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 980 215" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-d16" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="158" y1="70" x2="188" y2="70" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d16)"/>
+                <line x1="340" y1="70" x2="372" y2="70" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d16)"/>
+                <line x1="264" y1="108" x2="264" y2="140" stroke="#059669" stroke-width="2" marker-end="url(#arr-d16)"/>
+                <text x="272" y="128" font-size="10" fill="#047857" font-weight="700">Yes</text>
+                <text x="346" y="62" font-size="10" fill="#b91c1c" font-weight="700">No</text>
+
+                <line x1="532" y1="70" x2="564" y2="70" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d16)"/>
+                <line x1="452" y1="108" x2="452" y2="140" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-d16)"/>
+                <text x="460" y="128" font-size="10" fill="#dc2626" font-weight="700">失败</text>
+                <text x="536" y="62" font-size="10" fill="#047857" font-weight="700">成功</text>
+
+                <line x1="744" y1="70" x2="776" y2="70" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d16)"/>
+
+                <g class="svg-node" data-step="s1">
+                  <rect x="12" y="32" width="146" height="76" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="85" y="60" text-anchor="middle" font-size="11" font-weight="700" fill="#312e81">1. 算内容指纹</text>
+                  <text x="85" y="79" text-anchor="middle" font-size="10" fill="#4338ca">SHA-256（文本/页码</text>
+                  <text x="85" y="94" text-anchor="middle" font-size="10" fill="#4338ca">/密级/车间权限）</text>
+                </g>
+
+                <g class="svg-node" data-step="s2">
+                  <rect x="190" y="32" width="150" height="76" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="265" y="60" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f">2. 比对哈希台账</text>
+                  <text x="265" y="79" text-anchor="middle" font-size="10" fill="#b45309">old_hash == new_hash</text>
+                  <text x="265" y="94" text-anchor="middle" font-size="10" fill="#b45309">且非 force？</text>
+                </g>
+
+                <g class="svg-node" data-step="s2y">
+                  <rect x="190" y="142" width="150" height="58" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="265" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">直接跳过 skipped</text>
+                  <text x="265" y="185" text-anchor="middle" font-size="10" fill="#047857">0 Embedding API 费用</text>
+                </g>
+
+                <g class="svg-node" data-step="s3">
+                  <rect x="374" y="32" width="158" height="76" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="453" y="60" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">3. 先批量算新向量</text>
+                  <text x="453" y="79" text-anchor="middle" font-size="10" fill="#0369a1">分批 + Semaphore 限流</text>
+                  <text x="453" y="94" text-anchor="middle" font-size="10" fill="#0369a1">+ 429/5xx 退避重试</text>
+                </g>
+
+                <g class="svg-node" data-step="s3n">
+                  <rect x="374" y="142" width="158" height="58" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="453" y="167" text-anchor="middle" font-size="11" font-weight="700" fill="#991b1b">抛错中止（不删旧！）</text>
+                  <text x="453" y="185" text-anchor="middle" font-size="10" fill="#b91c1c">线上旧版知识完好保留</text>
+                </g>
+
+                <g class="svg-node" data-step="s4">
+                  <rect x="566" y="32" width="178" height="76" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+                  <text x="655" y="57" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">4. 有旧版则先删旧切片</text>
+                  <text x="655" y="76" text-anchor="middle" font-size="10" fill="#6d28d9">按 doc_id 删除 Qdrant 旧点</text>
+                  <text x="655" y="92" text-anchor="middle" font-size="10" fill="#6d28d9">彻底消灭幽灵脏切片</text>
+                </g>
+
+                <g class="svg-node" data-step="s5">
+                  <rect x="778" y="32" width="188" height="76" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="872" y="57" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">5. 双轨写入并记台账</text>
+                  <text x="872" y="76" text-anchor="middle" font-size="10" fill="#047857">Qdrant Upsert 子块向量</text>
+                  <text x="872" y="92" text-anchor="middle" font-size="10" fill="#047857">SQLite 事务替换父块与哈希</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="s1"><strong>[1. 算内容指纹]</strong> <code>compute_chunking_hash()</code> 把所有子块的 <code>section_path</code>、<code>block_type</code>、<code>page_no</code>、<code>page_end</code>、<code>embedding_text</code> 与权限字段序列化后算 SHA-256。只改了密级（如 L1→L3）也会触发重新同步。</div>
+              <div data-step-detail="s2"><strong>[2. 比对哈希台账]</strong> 从 SQLite <code>doc_registry</code> 查该文档上次入库的指纹；若完全一致且未传 <code>force=True</code>，直接跳过整篇文档。</div>
+              <div data-step-detail="s2y" style="display:none;"><strong>[直接跳过 skipped]</strong> 生产每日定时跑增量同步时，99% 未修改文档直接命中此分支，省下大笔 Embedding API 费用与耗时。</div>
+              <div data-step-detail="s3" style="display:none;"><strong>[3. 先批量算新向量]</strong> 关键容错顺序：必须先拿到全部新向量，绝不能先删旧数据再调 API，防止上游故障把知识库变空。</div>
+              <div data-step-detail="s3n" style="display:none;"><strong>[抛错中止]</strong> 若某批触发 400/401 或 429 重试耗尽，立即向上抛错，Qdrant 与 SQLite 里的旧版文档分毫无损。</div>
+              <div data-step-detail="s4" style="display:none;"><strong>[4. 先删旧切片]</strong> 当 <code>old_hash is not None</code> 时，调用 <code>delete_by_doc_id(doc_id)</code> 清空旧版本全部点位，防止文档变短后多余尾块残留。</div>
+              <div data-step-detail="s5" style="display:none;"><strong>[5. 双轨写入]</strong> 分批向 Qdrant 写入子块向量与 Payload（不存冗余 <code>embedding_text</code> 省内存），并在单个 SQLite 事务内替换父块表与更新 <code>doc_registry</code>。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 逐环拆解核心知识：相似度、HNSW、Qdrant 部署与真实避坑</h2>
+
+        <h3>2.1 相似度度量：Cosine vs Dot vs Euclidean</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>度量方式</th>
+              <th>直观几何含义</th>
+              <th>适用场景</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><code>Distance.COSINE</code>（余弦相似度）</strong></td>
+              <td>只看两个箭头<strong>方向夹角有多近</strong>，不受长度影响（越接近 <code>1.0</code> 越相似）</td>
+              <td><strong>企业 RAG 默认首选</strong></td>
+            </tr>
+            <tr>
+              <td><strong><code>Distance.DOT</code>（点积）</strong></td>
+              <td>向量已提前做 L2 归一化时与余弦完全等价且计算更快</td>
+              <td>明确已知模型输出已归一化、追求极致吞吐</td>
+            </tr>
+            <tr>
+              <td><strong><code>Distance.EUCLID</code>（欧氏距离）</strong></td>
+              <td>空间直线距离（越小越近）</td>
+              <td>图像特征等特定场景，纯文本 RAG 较少直接用</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="callout warn">
+          <div class="callout-title">⚠️ 换模型铁律</div>
+          <p style="margin:0;">一旦为某个 Collection 锁定了维度与距离公式，写入与查询必须使用<strong>同一个 Embedding 模型</strong>。即使两个不同模型凑巧都是 1024 维，语义空间也完全错位，必须新建 Collection 全量重算！</p>
+        </div>
+
+        <h3>2.2 HNSW 多层跳表直觉与 3 个核心参数</h3>
+        <p style="margin-top:0;">
+          <strong>HNSW（分层可导航小世界图）</strong>就像给向量修了“高铁站 → 省会 → 县城”的多层路网：先在高层稀疏节点大步跨到目标区域，再逐层下沉精搜 Top-K 邻居——用极小的近似误差（通常仍保 95%～99% 召回率）换取几十到几百倍速度提升，代价是额外内存存图连边。
+        </p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>参数名</th>
+              <th>设置位置</th>
+              <th>大白话作用</th>
+              <th>默认与调优方向</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><code>m</code></strong></td>
+              <td>建表时 <code>HnswConfigDiff</code></td>
+              <td>每个节点在图里最多连多少条邻居路</td>
+              <td>默认 <code>16</code>；百万级/高维可调至 <code>24～32</code>（召回更稳，但更吃内存）</td>
+            </tr>
+            <tr>
+              <td><strong><code>ef_construct</code></strong></td>
+              <td>建表时 <code>HnswConfigDiff</code></td>
+              <td>建图修路时愿意花多少精力挑好邻居</td>
+              <td>默认 <code>100</code>；高召回需求调至 <code>128～200</code>（仅增入库耗时，不额外占内存）</td>
+            </tr>
+            <tr>
+              <td><strong><code>hnsw_ef</code></strong></td>
+              <td>查询时 <code>SearchParams</code></td>
+              <td>查询找路时动态维护多大候选名单</td>
+              <td>按需调大（如 <code>128</code>）换取更高召回，单次查询略慢几毫秒</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>2.3 Qdrant 4 个概念与 Docker 部署模板</h3>
+        <ul>
+          <li><strong><code>Collection</code>（集合）</strong> ≈ 表（如 <code>solar_cz_sop_chunks</code>）；</li>
+          <li><strong><code>Point</code>（点位）</strong> ≈ 行，由 <code>id</code>（Day 15 的确定性 <code>uuid5</code>）+ <code>vector</code> + <code>payload</code> 组成；</li>
+          <li><strong><code>Payload</code>（载荷）</strong> ≈ 附带 JSON 元数据（<code>doc_id</code>、<code>page_no</code>、<code>page_end</code>、<code>bbox</code>、<code>raw_text</code>、<code>clearance_rank</code>、<code>workshop_scope</code>）；</li>
+          <li><strong><code>Payload Index</code>（载荷索引）</strong> ≈ 给过滤字段建的普通索引（<code>KEYWORD</code> / <code>INTEGER</code>），没有它过滤就会退化为全量扫。</li>
+        </ul>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>yaml · stage2_code/docker-compose.qdrant.yml（锁定稳定小版本 + 鉴权预留）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash">services:
+  qdrant:
+    image: qdrant/qdrant:v1.20.4
+    container_name: solar-cz-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333" # REST API &amp; 内置 Web 控制台 /dashboard
+      - "6334:6334" # gRPC 高吞吐端口（大批量灌库可设 prefer_grpc=True）
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    environment:
+      # - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY}
+      - QDRANT__TELEMETRY_DISABLED=true
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo &gt; /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  qdrant_storage:</code></pre>
+        </div>
+
+        <h3>2.4 本机实测 <code>qdrant-client 1.20.1</code> 的 4 个真实避坑点</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>老教程常见写法</th>
+              <th><code>qdrant-client 1.20.1</code> 实测现状</th>
+              <th>正确生产写法</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>qdrant_client.__version__</code></td>
+              <td><strong><code>AttributeError</code></strong>（模块已无该属性）</td>
+              <td><code>importlib.metadata.version("qdrant-client")</code></td>
+            </tr>
+            <tr>
+              <td><code>client.search(...)</code></td>
+              <td><strong>已彻底移除（<code>hasattr == False</code>）</strong></td>
+              <td>统一使用 <strong><code>client.query_points(..., query=..., limit=...)</code></strong>，读 <code>response.points</code></td>
+            </tr>
+            <tr>
+              <td><code>client.recreate_collection(...)</code></td>
+              <td>仍存在但已废弃（<strong>易误删线上全库</strong>）</td>
+              <td>先判 <code>collection_exists()</code>，不存在再 <code>create_collection()</code></td>
+            </tr>
+            <tr>
+              <td>本地模式 <code>create_payload_index()</code></td>
+              <td>返回 <code>COMPLETED</code>，但打印无害 <code>UserWarning</code> 提示仅 Server 模式生效</td>
+              <td>照常建索引（为生产 Server 与 Day 19 预过滤提前铺路）</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 流程懂了再看选型：4 大向量库对比、协议合规与内存估算台</h2>
+
+        <h3>3.1 主流 4 大向量数据库横向对比</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>方案</th>
+              <th>存量稳定版 / 当前新版</th>
+              <th>核心优势</th>
+              <th>真实短板</th>
+              <th>协议 / 商业风险</th>
+              <th>适用体量</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Qdrant（本课主线）</strong></td>
+              <td>存量 <code>1.12～1.16</code> / 最新 <strong><code>v1.20.x</code></strong></td>
+              <td>Rust 轻快省内存、原生混合检索、Payload 过滤索引强、支持 <code>:memory:</code>/<code>path=</code></td>
+              <td>超十亿级分布式生态不如 Milvus</td>
+              <td><strong>Apache-2.0</strong>（商用友好）</td>
+              <td>万级～千万级企业知识库与私有化交付</td>
+            </tr>
+            <tr>
+              <td><strong>pgvector</strong></td>
+              <td>存量 <code>0.7.x</code> / 最新 <strong><code>v0.8.7</code></strong></td>
+              <td>直接复用现有 Postgres，<strong>共享 ACID 事务和业务表 JOIN</strong></td>
+              <td>百万级以上高并发写与量化能力偏弱</td>
+              <td><strong>PostgreSQL License</strong>（类似 MIT）</td>
+              <td>已有 Postgres 且 <code>&lt; 100 万</code> 向量</td>
+            </tr>
+            <tr>
+              <td><strong>Milvus</strong></td>
+              <td>存量 <code>2.4～2.5</code> / 最新 <strong><code>v3.0.x</code></strong></td>
+              <td>云原生分布式成熟、支持 GPU 索引与十亿级向量</td>
+              <td>单机与集群组件较重（etcd/MinIO 等），小团队运维贵</td>
+              <td><strong>Apache-2.0</strong>（商用友好）</td>
+              <td>千万级～十亿级超大规模向量中台</td>
+            </tr>
+            <tr>
+              <td><strong>Elasticsearch / OpenSearch</strong></td>
+              <td>ES <code>8.x / 9.x</code>；OS <code>2.x / 3.x</code></td>
+              <td>全文 BM25 与中文分词生态极强、老团队熟悉</td>
+              <td>向量内存开销较高；<strong>ES 有协议限制坑点</strong></td>
+              <td><strong>ES：ELv2 / SSPL</strong>（禁做托管 DBaaS）；<strong>OS：Apache-2.0</strong></td>
+              <td>已有 ES/OS 集群、重关键词叠加中等向量</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>3.2 宿主机内存实账与实时估算器（基于精确字节公式，向量库不吃 GPU！）</h3>
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🧮 Qdrant 向量与 HNSW 内存估算器</span>
+            <span class="tier-pill pill-green">精确数学公式</span>
+          </div>
+          <div class="calc-grid">
+            <label class="calc-field">
+              子块向量总条数 (N)
+              <select id="q-count">
+                <option value="10000">1 万条（微型 PoC）</option>
+                <option value="100000">10 万条（约 3~5 千页）</option>
+                <option value="500000">50 万条（中型工厂）</option>
+                <option value="1000000" selected>100 万条（中大型企业）</option>
+                <option value="5000000">500 万条（集团级多部门）</option>
+              </select>
+            </label>
+            <label class="calc-field">
+              向量维度 (D)
+              <select id="q-dim">
+                <option value="768">768 维</option>
+                <option value="1024" selected>1024 维（bge-m3 / Qwen3-0.6B）</option>
+                <option value="1536">1536 维（text-embedding-3-small）</option>
+                <option value="2560">2560 维（Qwen3-4B）</option>
+                <option value="4096">4096 维（Qwen3-8B）</option>
+              </select>
+            </label>
+            <label class="calc-field">
+              存储精度 / 量化策略
+              <select id="q-bytes">
+                <option value="4" selected>FP32（4 字节/维 · 默认精度）</option>
+                <option value="2">FP16（2 字节/维）</option>
+                <option value="1">INT8 标量量化（1 字节/维 · 约省 75%）</option>
+              </select>
+            </label>
+          </div>
+          <div class="calc-result-row">
+            <div class="calc-metric">
+              <div class="lbl">原始向量内存 (N × D × B)</div>
+              <div class="val" id="q-out-raw">—</div>
+              <div class="sub" id="q-out-raw-sub">按 1024³ 字节 = 1 GB 换算</div>
+            </div>
+            <div class="calc-metric">
+              <div class="lbl">HNSW 图与缓冲预留 (+50%)</div>
+              <div class="val" id="q-out-hnsw">—</div>
+              <div class="sub">含图连边、索引与查询开销粗估</div>
+            </div>
+            <div class="calc-metric">
+              <div class="lbl">建议总内存 (× 1.5)</div>
+              <div class="val" id="q-out-total">—</div>
+              <div class="sub">宿主机留足 OS 与峰值缓冲余量</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 面试场景自测</h2>
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 1：</strong>已经用了确定性 <code>uuid5</code> 做幂等 <code>upsert</code>，为什么还要按 <code>doc_id</code> 先删旧点？且为什么必须先算完新向量才删旧？</summary>
+          <div class="tier-lookup-body">
+            第一，<code>upsert</code> 只能覆盖相同下标的旧块；文档改短（例如从 30 块减到 15 块）时，<code>15..29</code> 号旧切片会作为“幽灵脏切片”永久残留污染问答。第二，必须先算完全部新向量再删除旧数据，否则一旦上游 Embedding API 限流或故障，线上原本可用的旧版文档就被误删清空了。
+          </div>
+        </details>
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 2：</strong>中型工厂已有 Postgres、切片不到 50 万条，Qdrant / pgvector / Milvus 怎么选？向量库需要配 GPU 吗？</summary>
+          <div class="tier-lookup-body">
+            向量库检索吃的是 CPU 和内存（50 万条 1024 维 FP32 含 HNSW 图约需 3 GB 内存），<strong>不需要 GPU</strong>。看重极简运维和业务表 ACID 事务选 <code>pgvector</code>；需要独立扩缩容、更强混合检索与过滤索引选 <code>Qdrant</code>（Apache-2.0）；这个体量绝不上重型 <code>Milvus</code> 分布式集群。
+          </div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>面试题 3：</strong>为什么 <code>ParentChunk</code> 和 <code>ChildChunk</code> 要分双轨存储？</summary>
+          <div class="tier-lookup-body">
+            <code>ParentChunk</code> 体积是子块的 4～5 倍且不参与向量计算，全塞进 Qdrant 会白白抬高内存与快照备份成本。拆分后 Qdrant 只放短子块向量和轻量元数据，父块完整文本存进便宜磁盘的 SQLite/PostgreSQL，命中后再按 <code>parent_id</code> 批量回表。
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const countEl = document.getElementById("q-count");
+      const dimEl = document.getElementById("q-dim");
+      const bytesEl = document.getElementById("q-bytes");
+      const rawOut = document.getElementById("q-out-raw");
+      const hnswOut = document.getElementById("q-out-hnsw");
+      const totalOut = document.getElementById("q-out-total");
+      if (!countEl || !dimEl || !bytesEl || !rawOut || !hnswOut || !totalOut) return;
+
+      function fmtMem(bytes) {
+        const gb = bytes / (1024 * 1024 * 1024);
+        if (gb >= 1) return gb.toFixed(2) + " GB";
+        return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+      }
+
+      function recalc() {
+        const n = Number(countEl.value);
+        const d = Number(dimEl.value);
+        const b = Number(bytesEl.value);
+        const raw = n * d * b;
+        const hnsw = raw * 0.5;
+        const total = raw * 1.5;
+        rawOut.textContent = fmtMem(raw);
+        hnswOut.textContent = fmtMem(hnsw);
+        totalOut.textContent = fmtMem(total);
+      }
+
+      countEl.addEventListener("change", recalc);
+      dimEl.addEventListener("change", recalc);
+      bytesEl.addEventListener("change", recalc);
+      recalc();
+    })();
+  </script>
+</body>
+</html>

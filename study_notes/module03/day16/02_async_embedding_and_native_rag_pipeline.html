@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 16 - 02｜【手写级】异步批量向量化、增量入库与带引用溯源的原生 RAG 完整闭环</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day15/01_chunking_strategies_and_metadata.html">Day 15 切分</a>
+        <a class="nav-pill" href="./01_qdrant_deployment_and_vector_storage.html">01 Qdrant 与双轨存储</a>
+        <a class="nav-pill active" href="./02_async_embedding_and_native_rag_pipeline.html">02 异步入库与原生 RAG</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 16 · 02（【手写级】异步批量入库与带引用溯源原生 RAG）</span>
+        </div>
+        <h1>【手写级】异步批量向量化、增量入库与带引用溯源的原生 RAG 完整闭环</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 已核验【核验回执】</div>
+          <p style="margin:0;">
+            本篇 4 个核心模块（<code>embedder.py</code>、<code>parent_store.py</code>、<code>vector_store.py</code>、<code>native_rag.py</code>）与 <code>tests/test_native_rag.py</code> 已在本机 <strong><code>qdrant-client 1.20.1</code></strong> + <strong><code>openai 3.62.2</code></strong> + <strong>Python 3.12.10</strong> 下，基于 Day 14 真实 21 页样本通过 <code>uv run pytest</code>（35/35 全过）与 <code>uv run ruff check</code>（0 告警）。
+          </p>
+        </div>
+        <p class="hero-lead">
+          上一篇已经定好 Qdrant + SQLite 双轨存储方案，这一篇不依赖任何重型 RAG 框架，顺着<strong>“离线批量灌库 → 在线检索回表带引用问答”</strong>两条数据流，把 4 个手写模块逐环写透并跑通 21 页真实样本。
+        </p>
+        <div class="meta-row">
+          <span>📁 代码目录：<code>stage2_code/src/solar_cz_ai/rag/</code></span>
+          <span>🧪 测试文件：<code>stage2_code/tests/test_native_rag.py</code></span>
+          <span>📄 同名笔记：<a href="./02_async_embedding_and_native_rag_pipeline.md">02_async_embedding_and_native_rag_pipeline.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 动笔前先看全貌：在线带引用问答的 5 步数据流与拒答分支</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击下面 6 个静态节点查看每一步的输入、处理与防线：
+        </p>
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 在线原生 RAG 检索回表与带引用溯源流程图</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看详情</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 980 205" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-r16" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="160" y1="68" x2="188" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <line x1="358" y1="68" x2="388" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <line x1="274" y1="106" x2="274" y2="136" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <text x="282" y="126" font-size="10" fill="#dc2626" font-weight="700">空召回</text>
+                <text x="364" y="60" font-size="10" fill="#047857" font-weight="700">有命中</text>
+                <line x1="564" y1="68" x2="594" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <line x1="764" y1="68" x2="794" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+
+                <g class="svg-node" data-step="r1">
+                  <rect x="12" y="30" width="148" height="76" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="86" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#312e81">1. 提问向量化</text>
+                  <text x="86" y="78" text-anchor="middle" font-size="10" fill="#4338ca">非空校验 + 同模型</text>
+                  <text x="86" y="93" text-anchor="middle" font-size="10" fill="#4338ca">算出查询向量</text>
+                </g>
+
+                <g class="svg-node" data-step="r2">
+                  <rect x="190" y="30" width="168" height="76" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="274" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f">2. 搜 Top-K 子块</text>
+                  <text x="274" y="78" text-anchor="middle" font-size="10" fill="#b45309">Qdrant query_points</text>
+                  <text x="274" y="93" text-anchor="middle" font-size="10" fill="#b45309">+ score_threshold 过滤</text>
+                </g>
+
+                <g class="svg-node" data-step="r2e">
+                  <rect x="190" y="138" width="168" height="56" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="274" y="162" text-anchor="middle" font-size="11" font-weight="700" fill="#991b1b">确定性拒答</text>
+                  <text x="274" y="180" text-anchor="middle" font-size="10" fill="#b91c1c">0 LLM 调用，杜绝幻觉</text>
+                </g>
+
+                <g class="svg-node" data-step="r3">
+                  <rect x="390" y="30" width="174" height="76" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="477" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">3. 父块保序去重回表</text>
+                  <text x="477" y="78" text-anchor="middle" font-size="10" fill="#0369a1">按 parent_id 去重</text>
+                  <text x="477" y="93" text-anchor="middle" font-size="10" fill="#0369a1">SQLite 批量取完整父块</text>
+                </g>
+
+                <g class="svg-node" data-step="r4">
+                  <rect x="596" y="30" width="168" height="76" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+                  <text x="680" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">4. 预算裁剪 + XML</text>
+                  <text x="680" y="78" text-anchor="middle" font-size="10" fill="#6d28d9">超 max_tokens 裁低分</text>
+                  <text x="680" y="93" text-anchor="middle" font-size="10" fill="#6d28d9">包进 &lt;evidence&gt; 隔离</text>
+                </g>
+
+                <g class="svg-node" data-step="r5">
+                  <rect x="796" y="30" width="172" height="76" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="882" y="57" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">5. 生成带引用回答</text>
+                  <text x="882" y="76" text-anchor="middle" font-size="10" fill="#047857">[来源: 文件名#P页码]</text>
+                  <text x="882" y="92" text-anchor="middle" font-size="10" fill="#047857">+ 结构化 citations</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="r1"><strong>[1. 提问向量化]</strong> 先做 <code>strip()</code> 非空校验，再用与入库<strong>完全同一个 Embedding 模型</strong>把问题转成查询向量。</div>
+              <div data-step-detail="r2"><strong>[2. 搜 Top-K 子块]</strong> 调用 <code>qdrant-client 1.20.1</code> 的 <code>query_points()</code>，传入 <code>limit=top_k</code> 与 <code>score_threshold</code> 拦截低分噪音。</div>
+              <div data-step-detail="r2e" style="display:none;"><strong>[确定性拒答]</strong> 知识库没依据时直接返回 <code>REFUSAL_MESSAGE</code>，<code>llm_caller</code> 调用次数严格为 0。</div>
+              <div data-step-detail="r3" style="display:none;"><strong>[3. 父块保序去重回表]</strong> 若多个子块命中同一父块，按最高分保留 1 次；跨页表自动还原 <code>文件名#P6-P7</code> 范围标签。</div>
+              <div data-step-detail="r4" style="display:none;"><strong>[4. 预算裁剪 + XML]</strong> 累计 Token 超过 <code>max_context_tokens</code> 时优先裁低分父块（首条最高分兜底保留），并把证据包进 XML 标签防提示词注入。</div>
+              <div data-step-detail="r5" style="display:none;"><strong>[5. 带引用回答]</strong> 返回 <code>RAGAnswer</code>，含模型回答文本与结构化 <code>citations</code>（页码、<code>bbox</code>、原文片段），供前端点击跳回原 PDF 高亮。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 按数据流逐环拆解 4 个手写模块与模型选型</h2>
+
+        <h3>环 1：异步批量 Embedding 客户端（<code>rag/embedder.py</code>）</h3>
+        <ul>
+          <li><strong>提前拦截空白串</strong>：防止混入 <code>""</code> 白撞上游 <code>400</code>；</li>
+          <li><strong>分批打包（<code>batch_size=32</code>）+ <code>asyncio.Semaphore(3)</code></strong>：往返次数砍掉 97%，同时不打爆网关限流墙；</li>
+          <li><strong>选择性退避重试</strong>：复用 Day 5 的 <code>is_retryable_llm_error</code>，仅重试 429 / 5xx / 超时，绝不重试 400 / 401 / <code>CancelledError</code>；</li>
+          <li><strong>按 <code>item.index</code> 重排 + 维度校验</strong>：防兼容网关乱序返回导致“A 切片挂上 B 向量”。</li>
+        </ul>
+
+        <h4>主流 Embedding 模型选型与硬件实账</h4>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>模型方案</th>
+              <th>协议 / 部署</th>
+              <th>输出维度</th>
+              <th>最大窗口</th>
+              <th>成本 / 显存实账</th>
+              <th>选型建议</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>OpenAI <code>text-embedding-3-small</code></strong></td>
+              <td>云端 API</td>
+              <td>默认 <strong><code>1536</code></strong>（支持裁剪）</td>
+              <td><code>8,192</code></td>
+              <td><strong><code>$0.02 / 1M tokens</code></strong></td>
+              <td>允许数据出境时的零运维首选</td>
+            </tr>
+            <tr>
+              <td><strong>BAAI <code>bge-m3</code></strong></td>
+              <td><strong>MIT 开源</strong></td>
+              <td>固定 <strong><code>1024</code></strong>（另支持 Sparse）</td>
+              <td><code>8,192</code></td>
+              <td>FP16 权重 <code>~2.27 GB</code>，单卡 <strong>4～8 GB 显存</strong></td>
+              <td><strong>内网私有化主力</strong>，无缝衔接 Day 17 混合检索</td>
+            </tr>
+            <tr>
+              <td><strong>Qwen3-Embedding</strong>（0.6B/4B/8B）</td>
+              <td><strong>Apache-2.0</strong></td>
+              <td>灵活可配（最高 <code>1024 / 4096</code>）</td>
+              <td><code>32,768</code></td>
+              <td><code>0.6B</code> 2～4G；<code>4B</code> 8～12G；<code>8B</code> 15～30G</td>
+              <td>中文长难文档极限精度（需独显）</td>
+            </tr>
+            <tr>
+              <td><strong><code>HashEmbeddingClient</code></strong></td>
+              <td>本仓测试替身</td>
+              <td>可配（如 <code>128/256</code>）</td>
+              <td>不限</td>
+              <td>零网络、零 API 费</td>
+              <td><strong>仅限离线单测，严禁生产！</strong></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>环 2：SQLite 父块存储与哈希台账（<code>rag/parent_store.py</code>）</h3>
+        <p style="margin-top:0;">
+          维护 <code>doc_registry</code>（哈希登记表）与 <code>parent_chunks</code>（父块全文表）。因为标准库 <code>sqlite3</code> 是同步磁盘 I/O，所有方法均通过 <strong><code>asyncio.to_thread()</code></strong> 卸载到工作线程防止阻塞 FastAPI 事件循环，并在 <code>finally</code> 里显式 <code>conn.close()</code> 防止 Windows 文件句柄泄漏。
+        </p>
+
+        <h3>环 3：Qdrant 封装与安全增量入库（<code>rag/vector_store.py</code>）</h3>
+        <p style="margin-top:0;">
+          只向 Qdrant <code>payload</code> 写入检索溯源与权限字段（<strong>故意不存冗长的 <code>embedding_text</code></strong> 省内存）。更新文档时严格执行：<strong>比对 SHA-256 → 先算完新向量 → 成功后按 <code>doc_id</code> 删旧点 → 写入新点并原子替换父块表</strong>。
+        </p>
+
+        <h3>环 4：原生检索 → 父块保序去重 → XML 隔离与拒答（<code>rag/native_rag.py</code>）</h3>
+        <p style="margin-top:0;">
+          举个数字例子：若 Qdrant 返回 4 条子块——<code>c1(0.92, p1, 90 tok)</code>、<code>c2(0.85, p2, 248 tok)</code>、<code>c3(0.81, p1 重复)</code>、<code>c4(0.60, p3, 280 tok)</code>，在预算 <code>400 tok</code> 下：<code>p1</code> 入选 → <code>p2</code> 入选（累计 338）→ <code>c3</code> 因 <code>p1</code> 已存在直接去重跳过 → <code>c4</code> 超预算被裁剪（<code>dropped_parents=1</code>）。若 0 命中，直接返回 <code>REFUSAL_MESSAGE</code>，零 LLM 调用。
+        </p>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 核心落地代码与 21 页真实样本实跑结果</h2>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/embedder.py（核心类节选）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">class OpenAICompatibleEmbedder:
+    """面向 OpenAI / DashScope / 硅基流动 / 本地 vLLM 等兼容接口的异步批量向量化器。"""
+
+    @retry(
+        retry=retry_if_exception(is_retryable_llm_error),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential_jitter(multiplier=0.5, max=4.0),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        reraise=True,
+    )
+    async def _embed_single_batch(self, batch: list[str]) -&gt; list[list[float]]:
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "input": batch,
+            "timeout": self.timeout,
+        }
+        # openai 3.x 默认 Omit，仅显式指定维度时传入，避免兼容网关拒收 null
+        if self.dimensions is not None:
+            kwargs["dimensions"] = self.dimensions
+
+        resp = await self._client.embeddings.create(**kwargs)
+        # 关键防错位：按 item.index 排序还原顺序
+        ordered = sorted(resp.data, key=lambda item: item.index)
+        vectors = [list(item.embedding) for item in ordered]
+        if len(vectors) != len(batch):
+            raise ValueError(
+                f"Embedding 返回条数不匹配：期望 {len(batch)} 条，实际 {len(vectors)} 条"
+            )
+        for idx, vec in enumerate(vectors):
+            if len(vec) != self.dimension:
+                raise ValueError(
+                    f"Embedding 维度不匹配（batch[{idx}]）："
+                    f"期望 {self.dimension} 维，实际 {len(vec)} 维"
+                )
+        return vectors
+
+    async def embed_texts(self, texts: list[str]) -&gt; list[list[float]]:
+        if not texts:
+            return []
+        for idx, text in enumerate(texts):
+            if not text or not text.strip():
+                raise ValueError(
+                    f"待向量化文本第 {idx} 条为空白字符串，已提前拦截以防上游返回 HTTP 400"
+                )
+        batches = [texts[i : i + self.batch_size] for i in range(0, len(texts), self.batch_size)]
+        sem = asyncio.Semaphore(self.max_concurrency)
+
+        async def run_batch(batch: list[str]) -&gt; list[list[float]]:
+            async with sem:
+                return await self._embed_single_batch(batch)
+
+        batch_results = await asyncio.gather(*(run_batch(b) for b in batches))
+        return [vec for group in batch_results for vec in group]</code></pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/vector_store.py（安全增量编排）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">async def ingest_chunking_result(
+    result: ChunkingResult,
+    *,
+    embedder: EmbeddingClient,
+    vector_store: QdrantVectorStore,
+    parent_store: ParentStore,
+    force: bool = False,
+) -&gt; IngestReport:
+    await parent_store.init_schema()
+    await vector_store.ensure_collection(vector_size=embedder.dimension)
+
+    content_hash = compute_chunking_hash(result)
+    old_hash = await parent_store.get_doc_hash(result.doc_id)
+
+    if not force and old_hash == content_hash:
+        return IngestReport(
+            doc_id=result.doc_id,
+            status="skipped",
+            content_hash=content_hash,
+            parents_count=len(result.parents),
+            children_count=len(result.children),
+            deleted_old_version=False,
+        )
+
+    # 关键容错顺序：必须先算出新向量，成功后才允许清理旧版本数据
+    texts = [child.embedding_text for child in result.children]
+    vectors = await embedder.embed_texts(texts)
+
+    deleted_old = False
+    if old_hash is not None:
+        await vector_store.delete_by_doc_id(result.doc_id)
+        deleted_old = True
+
+    await vector_store.upsert_children(result.children, vectors)
+    source_file = (
+        result.parents[0].source_file
+        if result.parents
+        else (result.children[0].source_file if result.children else result.doc_id)
+    )
+    await parent_store.replace_document(
+        doc_id=result.doc_id,
+        source_file=source_file,
+        content_hash=content_hash,
+        parents=result.parents,
+        child_count=len(result.children),
+    )
+    return IngestReport(
+        doc_id=result.doc_id,
+        status="updated" if deleted_old else "ingested",
+        content_hash=content_hash,
+        parents_count=len(result.parents),
+        children_count=len(result.children),
+        deleted_old_version=deleted_old,
+    )</code></pre>
+        </div>
+
+        <p style="margin:8px 0;">
+          <strong>完整源码直达：</strong>
+          <a href="file:///d:/study/ai/stage2_code/src/solar_cz_ai/rag/embedder.py">embedder.py</a> ·
+          <a href="file:///d:/study/ai/stage2_code/src/solar_cz_ai/rag/parent_store.py">parent_store.py</a> ·
+          <a href="file:///d:/study/ai/stage2_code/src/solar_cz_ai/rag/vector_store.py">vector_store.py</a> ·
+          <a href="file:///d:/study/ai/stage2_code/src/solar_cz_ai/rag/native_rag.py">native_rag.py</a> ·
+          <a href="file:///d:/study/ai/stage2_code/tests/test_native_rag.py">test_native_rag.py</a>
+        </p>
+
+        <h3>21 页真实样本实跑输出与测试回执</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>text · sms_api_mineru_4_4_6.json 端到端真实输出</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash">r1: {'doc_id': 'sms_api_v1', 'status': 'ingested', 'content_hash': '10d2b496e8c706db...', 'parents_count': 48, 'children_count': 69, 'deleted_old_version': False}
+r2: {'doc_id': 'sms_api_v1', 'status': 'skipped',  'content_hash': '10d2b496e8c706db...', 'parents_count': 48, 'children_count': 69, 'deleted_old_version': False}
+count: 69
+retrieved_child_count: 6 used_parent_count: 6
+  [1] sms_api.pdf#P6-P7  score=0.5305 sec='1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.3响应状态值说明'
+  [2] sms_api.pdf#P13    score=0.4793 sec='3 短信包发送 &gt; 3.3提交响应 &gt; 3.3.3响应状态值说明'
+  [3] sms_api.pdf#P13    score=0.4284 sec='3 短信包发送 &gt; 3.3提交响应 &gt; 3.3.3响应状态值说明'
+  [4] sms_api.pdf#P10    score=0.3972 sec='2 变量短信发送 &gt; 2.3提交响应 &gt; 2.3.3响应状态值说明'
+  [5] sms_api.pdf#P12-P13 score=0.3919 sec='3 短信包发送 &gt; 3.3提交响应 &gt; 3.3.2JSON 格式说明'
+  [6] sms_api.pdf#P6     score=0.3758 sec='1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.2JSON 格式说明'
+
+# 测试与代码规范全绿：
+# uv run pytest tests/test_native_rag.py ... -> 35 passed, 1 warning in 4.59s
+# uv run ruff check ... -> All checks passed!</code></pre>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">🔍 从真实输出发现的痛点（明天 Day 17 直接开刀！）</div>
+          <p style="margin:0;">提问精准命中了跨页大表 <code>sms_api.pdf#P6-P7</code>，但文档里 <code>1.3.3</code>、<code>2.3.3</code>、<code>3.3.3</code> 三节结构高度相似，且纯向量对“报警码 <code>ALM-304</code> vs <code>ALM-305</code>”这类精确编号极不敏感。明天（Day 17）我们将引入 <strong>中文 BM25 关键词检索 + RRF 倒数排名融合</strong> 彻底补齐这块短板。</p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 面试场景自测</h2>
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 1：</strong>批量调 Embedding API 灌库 10 万条切片时，必须做好哪几道工程防线？</summary>
+          <div class="tier-lookup-body">
+            ① 提前拦截空白串防 400；② 按 <code>batch_size</code> 分批减少 HTTP 往返；③ 用 <code>asyncio.Semaphore</code> 控制并发批数；④ 指数退避重试仅覆盖 429/5xx/超时，不重试 400/401/<code>CancelledError</code>；⑤ 按 <code>item.index</code> 排序还原顺序并校验条数与维度，防网关乱序错位。
+          </div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>面试题 2：</strong>为什么 0 命中时要写死拒答？多条子块命中同一父块时怎么处理？</summary>
+          <div class="tier-lookup-body">
+            0 命中直接返回确定性拒答，省一次 LLM 调用费用且杜绝模型凭记忆编造；多条子块命中同一父块时按得分降序用 <code>seen_parents</code> 保序去重，同一父块只喂给 LLM 一次，超预算时优先裁剪低分父块。
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+</body>
+</html>

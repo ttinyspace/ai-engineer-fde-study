@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>02｜进电梯断网 3 秒也不丢一个字：让实时进度推送支持断点续播</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="./00_overview.html">00 导学</a>
+        <a class="nav-pill" href="./01_async_long_task_redis.html">01 异步长任务</a>
+        <a class="nav-pill active" href="./02_sse_reconnect_last_event_id.html">02 断网续播</a>
+        <a class="nav-pill" href="./03_module2_loadtest_and_review.html">03 压测与体检</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">Day 11 · 目标 2（30 分）</span>
+        </div>
+        <h1>进电梯断网 3 秒也不丢一个字：让实时进度推送支持断点续播</h1>
+        <p class="hero-lead">
+          在 01 篇里我们已经把后台推理放进异步任务并把过程消息写进共享仓库。现在要解决最后一个体验难题：巡检员拿着平板钻进电梯信号断了 3 秒、或者模型静默思考了半分钟，怎么保证重连后漏掉的进度全部自动补回、一字不落？
+        </p>
+        <div class="meta-row">
+          <span>📁 本篇落地文件：<code>stage2_code/src/solar_cz_ai/api/job_events.py</code></span>
+          <span>🔌 核心目标：断网不丢帧 + 代理不掐断 + 断连不误杀后台</span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 巡检平板进电梯断网 3 秒，老式实时推送为什么会丢字？</h2>
+        <div class="compare-grid">
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 沿用 Day 4 无记忆实时流推送会怎样</div>
+            <ul>
+              <li><strong>断网 3 秒永久丢消息</strong>：电梯里没信号时，后台刚好算出来的第 4、5、6 步诊断建议发不出去，直接消散在空气里。</li>
+              <li><strong>模型沉默 30 秒连接被代理掐死</strong>：推理模型深度思考时半分钟没吐字，沿途网关以为连接死掉了直接断开。</li>
+              <li><strong>网络抖动把后台任务一起杀掉</strong>：如果后端发现前端断连就顺手停掉推理，巡检员下楼信号一恢复，刚才算了 40 秒的任务白干了。</li>
+            </ul>
+          </div>
+          <div class="compare-box good">
+            <div class="compare-title">✅ 加上断点续播能力后，用户看到的体验</div>
+            <ul>
+              <li><strong>每条消息都带唯一递增序号</strong>：前端每收到一条进度就默默记住它的编号，断网时手里始终攥着“最后一条成功收到的序号”。</li>
+              <li><strong>出电梯一联网，自动无缝补全</strong>：重连请求把上次记住的编号带给后端，后端瞬间把断网期间漏掉的那几条按顺序补发过来，再接着等后续新进度。</li>
+              <li><strong>空窗期自动发保活信号</strong>：哪怕后台沉默几十秒不吐字，通道里也会定期发个轻巧的心跳暗号防止网关误杀。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">2</span> 先看全局：无记忆广播 vs 带编号录音带续播（含分支流程）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击图上节点或用“上一步 / 下一步”，顺着 <strong>是 / 否</strong> 分支看清楚前后端是如何对暗号实现不丢帧的。
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🎞️ 断线续播全局流程交互图（含断点判断与心跳分支）</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tier-pill pill-blue" data-flow-counter>第 1 / 6 步</span>
+              <button class="btn" data-flow-prev type="button">← 上一步</button>
+              <button class="btn" data-flow-next type="button">下一步 →</button>
+              <button class="btn btn-primary" data-flow-play type="button">▶ 自动演练</button>
+            </div>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 880 300" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="154" y1="68" x2="206" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr2)"/>
+                <!-- 菱形1 是 -> 右 -->
+                <line x1="358" y1="68" x2="425" y2="68" stroke="#059669" stroke-width="2" marker-end="url(#arr2)"/>
+                <text x="392" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#059669">是 (断网重连)</text>
+                <!-- 菱形1 否 -> 下 -->
+                <line x1="282" y1="112" x2="282" y2="164" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr2)"/>
+                <text x="316" y="142" font-size="11" font-weight="700" fill="#4f46e5">否 (首次连)</text>
+
+                <!-- 汇合到节点4 -->
+                <line x1="515" y1="100" x2="515" y2="164" stroke="#64748b" stroke-width="2" marker-end="url(#arr2)"/>
+                <line x1="358" y1="202" x2="425" y2="202" stroke="#64748b" stroke-width="2" marker-end="url(#arr2)"/>
+                <line x1="598" y1="202" x2="658" y2="202" stroke="#64748b" stroke-width="2" marker-end="url(#arr2)"/>
+                <!-- 菱形2 否 -> 下 -->
+                <line x1="734" y1="246" x2="734" y2="275" stroke="#d97706" stroke-width="1.8" stroke-dasharray="5 4"/>
+                <text x="772" y="266" font-size="11" font-weight="700" fill="#d97706">否 (发心跳)</text>
+
+                <g class="svg-node" data-step="s1">
+                  <rect x="18" y="34" width="136" height="68" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="86" y="62" text-anchor="middle" font-size="12.5" font-weight="700" fill="#312e81">1. 前端订阅进度</text>
+                  <text x="86" y="82" text-anchor="middle" font-size="11" fill="#4338ca">先校验车间归属权</text>
+                </g>
+
+                <g class="svg-node" data-step="s2">
+                  <polygon points="282,24 358,68 282,112 206,68" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="282" y="64" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">前端带了</text>
+                  <text x="282" y="80" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">断点编号吗？</text>
+                </g>
+
+                <g class="svg-node" data-step="s3">
+                  <rect x="427" y="34" width="176" height="66" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="515" y="61" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">3. 起点设为断点之后</text>
+                  <text x="515" y="81" text-anchor="middle" font-size="11" fill="#047857">准备先补发漏掉的消息</text>
+                </g>
+
+                <rect x="194" y="166" width="164" height="72" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.5"/>
+                <text x="276" y="196" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">首次连接：起点设为从头读</text>
+                <text x="276" y="216" text-anchor="middle" font-size="11" fill="#4338ca">连提交前刚写完的帧也不漏</text>
+
+                <g class="svg-node" data-step="s4">
+                  <rect x="427" y="166" width="170" height="72" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="512" y="195" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0c4a6e">4. 从起点读仓库并推给前端</text>
+                  <text x="512" y="215" text-anchor="middle" font-size="11" fill="#0369a1">推进游标到最新编号</text>
+                </g>
+
+                <g class="svg-node" data-step="s5">
+                  <polygon points="734,158 812,202 734,246 656,202" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="734" y="198" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">15 秒内有</text>
+                  <text x="734" y="214" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">新消息吗？</text>
+                </g>
+
+                <g class="svg-node" data-step="s6">
+                  <rect x="427" y="256" width="385" height="36" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+                  <text x="619" y="279" text-anchor="middle" font-size="12" font-weight="700" fill="#7f1d1d">5/6. 心跳保活循环 · 收到“已完成/出错/取消”终态则优雅退出</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="lab-inspector">
+              <div data-step-detail="s1">
+                <strong>[第 1 步 · 校验身份归属]</strong> 前端拿 <code>job_id</code> 来订阅推送时，先查一眼任务所属车间和当前登录人是否一致，防止别人猜中编号偷看数据。
+              </div>
+              <div data-step-detail="s2" style="display:none;">
+                <strong>[第 2 步 · 分支判断：带没带上次的断点编号？]</strong><br>
+                • <strong>否（首次连接）</strong>：把阅读起点设在最开头，这样提交后晚了 100 毫秒连上也能把头几步全补齐；<br>
+                • <strong>是（电梯重连）</strong>：直接进入第 3 步，从断点编号之后开始补发。
+              </div>
+              <div data-step-detail="s3" style="display:none;">
+                <strong>[第 3 步 · 精准定位断点]</strong> 后端把读取起点设为前端报出来的断点编号（比如 <code>1733900003-0</code>），保证只拿它之后的新增帧，既不漏也不重复。
+              </div>
+              <div data-step-detail="s4" style="display:none;">
+                <strong>[第 4 步 · 补帧与实时自然合拢]</strong> 第一轮读取会瞬间把断网期间积压的帧全部吐给前端；游标随之更新到最新一条，第二轮继续原地阻塞等待后续实时新消息。
+              </div>
+              <div data-step-detail="s5" style="display:none;">
+                <strong>[第 5 步 · 15 秒空窗分支]</strong> 如果等待 15 秒后台模型还在思考没出新进度，就往通道发一条轻量保活注释防止代理断开，但阅读游标保持不变。
+              </div>
+              <div data-step-detail="s6" style="display:none;">
+                <strong>[第 6 步 · 终态收尾与断连隔离]</strong> 只要推完“已完成/出错/已取消”，推送循环立刻正常退出让前端关闭连接；如果中途客户端断网，只关闭当前推送，绝不取消后台推理！
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 顺着流程里的 4 个疑问，正式认识今天的 4 个核心知识点</h2>
+        <div class="concept-grid">
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 1：重连时前后端怎么把“上次停在哪一帧”准确对上暗号？</div>
+            <div class="concept-title">📘 知识点 1：SSE <code>id:</code> 字段与 <code>Last-Event-ID</code> 请求头</div>
+            <p>
+              在 Day 4 写过的 SSE <code>data:</code> 上面加一行 <code>id: 1733900003-0</code>。客户端每收到一帧会自动记住这个 ID；断网自动重连时，标准浏览器组件会把它放进 HTTP 请求头 <code>Last-Event-ID</code> 发给后端（为了照顾带 Token 的 <code>fetch</code> 请求，后端同时兼容 <code>?last_event_id=</code> 参数）。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 2：如果先查一遍历史记录、再换命令监听实时新消息，中间 1 毫秒写进来的消息丢了怎么办？</div>
+            <div class="concept-title">📘 知识点 2：Redis Streams 单游标 <code>XREAD</code> 无竞态补帧</div>
+            <p>
+              绝对不要混用“先 <code>XRANGE</code> 查历史，再 <code>XREAD $</code> 等未来”！因为两条命令之间有极短时间缝隙，正好在隙间写入的消息会永久丢失。正确做法是全程只用同一个循环 <code>XREAD BLOCK 15000 STREAMS key cursor</code>：首次设 <code>cursor = last_event_id or "0-0"</code>，第一轮捞完历史会自动推进游标，第二轮无缝进入阻塞等待，数学上零缝隙！
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 3：模型思考超过 30 秒没吐字，怎么保活代理连接又不污染前端画面？</div>
+            <div class="concept-title">📘 知识点 3：SSE 官方注释心跳包 <code>: heartbeat\n\n</code></div>
+            <p>
+              SSE 协议规定<strong>以英文冒号 <code>:</code> 开头的行是注释</strong>。浏览器底层会自动吞掉它，不会触发任何前端弹窗或文字拼接，但 TCP 通道上真真实实走了一个数据包，Nginx 等反向代理的空闲超时计时器立刻清零续命。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 4：客户端一断开，后台推理要不要跟着停？</div>
+            <div class="concept-title">📘 知识点 4：推送连接与后台算力的生命周期解耦</div>
+            <p>
+              <strong>绝不能顺手杀后台！</strong>推流协程捕获到客户端断开或 <code>asyncio.CancelledError</code> 时，只结束当前 HTTP 响应流即可；后台任务照常把剩下报告写完并落进 Redis，等用户一恢复网络立即凭旧编号接回来。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 亲手拔一次网线：SSE 断点续传实时模拟器</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击 <strong>「▶ 启动诊断流」</strong>，跑到第 3 条左右点 <strong>「⚡ 模拟进电梯断网」</strong>，等 2 秒再点 <strong>「🔄 重新连网」</strong>，还可以取消勾选模式开关对比传统丢帧模式：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🔌 实时模拟台：服务端 Redis Stream 磁带 vs 巡检平板屏幕</span>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.88rem;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="sse-mode-resume" checked />
+              开启 <code>Last-Event-ID</code> 断线续传
+            </label>
+          </div>
+          <div class="lab-controls">
+            <button class="btn btn-primary" id="sse-start" type="button">▶ 启动诊断流</button>
+            <button class="btn btn-danger" id="sse-drop" type="button" disabled>⚡ 模拟进电梯断网</button>
+            <button class="btn btn-success" id="sse-reconn" type="button" disabled>🔄 重新连网</button>
+            <button class="btn" id="sse-reset" type="button">↺ 重置</button>
+            <span class="tier-pill pill-blue" id="sse-net-pill">状态：待机</span>
+          </div>
+          <div class="lab-stage">
+            <div class="compare-grid" style="margin-top:0;">
+              <div class="compare-box" style="background:var(--card);">
+                <div class="compare-title">🗄️ 服务端 Redis Stream 事件磁带（后台照常写入）</div>
+                <div id="sse-tape" style="font-family:var(--font-mono);font-size:0.86rem;min-height:200px;max-height:250px;overflow-y:auto;"></div>
+              </div>
+              <div class="compare-box" style="background:var(--card);">
+                <div class="compare-title">📱 巡检平板前端屏幕（已收最后编号：<code id="sse-last-id">无</code>）</div>
+                <div id="sse-client" style="font-family:var(--font-mono);font-size:0.86rem;min-height:200px;max-height:250px;overflow-y:auto;"></div>
+              </div>
+            </div>
+            <div class="lab-inspector" id="sse-wire">HTTP 监视器：等待建立 SSE 长连接...</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 写代码落盘：从裸实时流演进到无竞态断点续传接口</h2>
+
+        <div class="callout info">
+          <div class="callout-title">🔄 温故小卡片：Day 4 <code>FluxDemo.py</code> 里的流式基础规则</div>
+          <p style="margin:0;">
+            流式接口依然要加 <code>X-Accel-Buffering: no</code> 关掉代理缓冲，并且捕获 <code>asyncio.CancelledError</code> 后直接 <code>raise</code> 放行给 ASGI 容器做清理。
+          </p>
+        </div>
+
+        <div class="stepper" data-stepper>
+          <div class="stepper-tabs">
+            <button class="step-btn active" type="button" data-step-target="sv0">V0 · 只看最新消息的裸流</button>
+            <button class="step-btn" type="button" data-step-target="sv1">V1 · 单游标补帧 + 心跳保活</button>
+            <button class="step-btn" type="button" data-step-target="sv2">V2 · 鉴权 + 双端参数兼容完整版</button>
+          </div>
+
+          <div class="step-panel active" data-step-panel="sv0">
+            <p style="margin-top:0;">如果直接拿游标 <code>"$"</code> 监听新事件，代码虽然短，但一断网就会丢字：</p>
+            <div class="code-wrap">
+              <div class="code-head"><span>V0 · api/job_events_v0.py</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python">async def stream_v0(redis, job_id: str):
+    key = f"solar:job:stream:{job_id}"
+    cursor = "$"  # "$" 表示只等连上以后才新到的消息，历史全忽略
+    while True:
+        items = await redis.xread({key: cursor}, block=15000, count=20)
+        for _stream, entries in items:
+            for msg_id, fields in entries:
+                cursor = msg_id
+                yield f"id: {msg_id}\nevent: {fields['event']}\ndata: {fields['data']}\n\n"</code></pre>
+            </div>
+            <div class="callout pain">
+              <div class="callout-title">💥 拿 V0 上线会遇到的 3 个硬伤</div>
+              <ol style="margin:6px 0 0;padding-left:18px;">
+                <li><strong>刚提交完连上来就丢头几帧</strong>：<code>"$"</code> 看不见连接之前已经写进仓库的帧。</li>
+                <li><strong>没收到心跳包被 Nginx 切断</strong>：思考 30 秒没返回时，<code>items</code> 为空什么都没吐。</li>
+                <li><strong>任务结束了连接还挂着</strong>：前端不知道该关闭，断开重连又无限空转。</li>
+              </ol>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="sv1">
+            <div class="syntax-tip">
+              🐍 <strong>看 V1 前抓紧这一个巧妙替换（2 句话说透）</strong>：<br>
+              把起点 <code>cursor</code> 改成 <code>last_event_id or "0-0"</code>：如果客户端没传断点就从 <code>"0-0"</code> 开头全量补齐，传了断点就只读断点之后的条目；同时遇到 <code>done / error / cancelled</code> 终态立刻 <code>return</code> 优雅退出循环。
+            </div>
+            <div class="code-wrap">
+              <div class="code-head"><span>V1 · 无竞态补帧 + 心跳 + 终态退出（绿色为改动行）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="1-3,7-17">TERMINAL_EVENTS = frozenset({"done", "error", "cancelled"})
+
+async def stream_v1(redis, job_id: str, last_event_id: str | None = None):
+    key = f"solar:job:stream:{job_id}"
+    # 单游标同时统一了“历史补帧”与“实时阻塞等待”，消除两条命令之间的时间缝隙
+    cursor = last_event_id or "0-0"
+    while True:
+        items = await redis.xread({key: cursor}, block=15000, count=50)
+        if not items:
+            # 15 秒无新事件：吐出 SSE 注释保活，不改游标
+            yield ": heartbeat\n\n"
+            continue
+        for _stream, entries in items:
+            for msg_id, fields in entries:
+                cursor = msg_id
+                ev = fields["event"]
+                yield f"id: {msg_id}\nevent: {ev}\ndata: {fields['data']}\n\n"
+                if ev in TERMINAL_EVENTS:
+                    return  # 终态已送达，主动结束流式响应</code></pre>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="sv2">
+            <div class="syntax-tip">
+              🐍 <strong>为什么生产路由同时支持 Header 和 Query 两种传参？</strong><br>
+              浏览器自带的 <code>EventSource</code> 虽然会自动发 <code>Last-Event-ID</code> 请求头，但它不能自定义登录鉴权头；现代前端经常改用 <code>fetch</code> 流（能带 JWT），此时通过 Query 参数或自定义请求头传断点 ID 都能无缝接住。
+            </div>
+            <div class="code-wrap">
+              <div class="code-head"><span>V2 · api/job_events.py（完整生产级路由）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="1-26,30-35,44-50">import asyncio
+from collections.abc import AsyncIterator
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+
+router = APIRouter(prefix="/v1/jobs", tags=["jobs"])
+TERMINAL_EVENTS = frozenset({"done", "error", "cancelled"})
+
+@router.get("/{job_id}/events")
+async def subscribe_job_events(
+    job_id: str,
+    request: Request,
+    last_event_id_hdr: str | None = Header(default=None, alias="Last-Event-ID"),
+    last_event_id_qry: str | None = Query(default=None, alias="last_event_id"),
+    tenant_id: str = Header(default="workshop_w1", alias="X-Tenant-ID"),
+) -&gt; StreamingResponse:
+    store = request.app.state.job_store
+    meta = await store.get_meta(job_id)
+    # 权限红线：禁止跨车间拿 job_id 偷听别人的进度流
+    if not meta or meta.get("tenant_id") != tenant_id:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    resume_id = (last_event_id_hdr or last_event_id_qry or "").strip() or None
+
+    async def event_generator() -&gt; AsyncIterator[str]:
+        cursor = resume_id or "0-0"
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break  # 客户端断开只停止本次推送，绝不中断后台任务
+                entries = await store.read_events(job_id, after_id=cursor, block_ms=15000)
+                if not entries:
+                    yield ": heartbeat\n\n"
+                    continue
+                for msg_id, event_name, raw_data in entries:
+                    cursor = msg_id
+                    yield f"id: {msg_id}\nevent: {event_name}\ndata: {raw_data}\n\n"
+                    if event_name in TERMINAL_EVENTS:
+                        return
+        except asyncio.CancelledError:
+            raise  # 放行让 ASGI 清理句柄
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",  # 关闭 Nginx 缓存确保实时吐出
+        },
+    )</code></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 真到生产上线时：SSE 续传 vs WebSocket vs 独立推送网关怎么选？</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          这类跟业务权限紧耦合的推流协议在生产中通常需要结合框架自己维护。按真实产品形态，业界主流选型就下面 3 条路线：
+        </p>
+        <div class="prod-grid">
+          <div class="prod-card">
+            <span class="tier-pill pill-green">AI 对话 / 诊断进度单向推流</span>
+            <h4>SSE + Last-Event-ID（业界标准）</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              走标准 HTTP/HTTPS，穿透企业防火墙和代理几乎零阻力，原生支持 HTTP/2 多路复用。ChatGPT、Claude、DeepSeek 的网页端全系采用 SSE。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-blue">双向实时语音 / 随时打断对话</span>
+            <h4>WebSocket</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              只有需要客户端与服务端高频双向互发字节（如实时语音通话、多人实时协作画板）时才需要 WebSocket；单向 AI 吐字强上 WebSocket 维护心跳和断线成本更高。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-amber">几万人同时在线盯大屏的超大并发</span>
+            <h4>独立实时推送网关（如 Centrifugo）</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              当单机维持几万个长连接压垮 Python 内存时，主流做法是把长连接全部卸载给 Go 写的开源实时推送网关 <strong>Centrifugo</strong>，Python 只管发事件。
+            </p>
+          </div>
+        </div>
+
+        <div class="interview-quote">
+          <strong>🎤 面试高分总结：</strong>
+          <p style="margin:6px 0 0;font-size:0.95rem;">
+            “单向 AI 流式推送首选 SSE 而不是 WebSocket，因为基于 HTTP 过企业网关最稳；配合 Redis Streams 递增 ID 和单游标 <code>XREAD</code>，用二十几行代码就消灭了历史补帧和实时订阅之间的漏消息缝隙；前端若要传 JWT 鉴权头，会用 <code>fetch</code> 流替代原生 <code>EventSource</code>。”
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">7</span> 30 秒当场验收</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 为什么不推荐“先调 XRANGE 查完历史，再调 XREAD $ 等未来消息”？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. 因为 Redis 不支持先执行 XRANGE 再执行 XREAD</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 两条命令之间存在时间窗口，刚好在缝隙里写入的消息既没进 XRANGE，又被 $ 跳过，会永久丢失</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 因为 XRANGE 只能读取数字不能读文本</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：全程只维护一个游标 <code>cursor = last_event_id or "0-0"</code> 循环执行 <code>XREAD</code>，第一轮读到的最后一条 ID 就是下一轮阻塞等待的起点，从根上消除了时间缝隙。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 巡检员手机进电梯断网导致 SSE 触发断开异常时，后台推理协程应该怎么办？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="true" type="button">A. 只结束当前推送协程，后台推理任务照常跑到结束并落盘，等手机出电梯带 Last-Event-ID 回来补齐</button>
+            <button class="quiz-opt" data-correct="false" type="button">B. 马上杀掉后台大模型任务，免得浪费算力</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 拦截异常后在后台死循环等待重连</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：弱网断连极其普遍，真正的取消必须由用户主动调取消接口触发，绝不能把网络闪断当成取消任务。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./01_async_long_task_redis.html">← 上一篇：01 用异步长任务解决超时</a>
+        <a class="footer-btn" href="./03_module2_loadtest_and_review.html">下一篇：03 上线前并发压测与体检 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const EVENTS = [
+        "收到任务：排查 W1-A018/A019 12h 异常",
+        "步骤1：查询过去 12h 时序告警（命中 3 条）",
+        "步骤2：检索硅液面工艺规程 SOP v3",
+        "步骤3：比对复投硅料批次纯度台账",
+        "步骤4：推理大模型计算根因权重...",
+        "步骤5：锁定 03:18 加热器功率飘移主因",
+        "步骤6：生成复产参数微调建议清单",
+        "done：完整诊断报告已落盘 (100%)"
+      ];
+
+      const startBtn = document.getElementById("sse-start");
+      const dropBtn = document.getElementById("sse-drop");
+      const reconnBtn = document.getElementById("sse-reconn");
+      const resetBtn = document.getElementById("sse-reset");
+      const resumeChk = document.getElementById("sse-mode-resume");
+      const pill = document.getElementById("sse-net-pill");
+      const tapeEl = document.getElementById("sse-tape");
+      const clientEl = document.getElementById("sse-client");
+      const lastIdEl = document.getElementById("sse-last-id");
+      const wireEl = document.getElementById("sse-wire");
+
+      let timer = null;
+      let idx = 0;
+      let tape = [];
+      let online = true;
+      let lastClientId = null;
+
+      function appendTapeLine(id, text, isDuringDrop) {
+        const div = document.createElement("div");
+        div.style.padding = "4px 8px";
+        div.style.marginBottom = "4px";
+        div.style.borderRadius = "6px";
+        div.style.background = isDuringDrop ? "var(--amber-soft)" : "var(--bg-soft)";
+        div.textContent = "[" + id + "] " + text + (isDuringDrop ? " (断网期写入磁带)" : "");
+        tapeEl.appendChild(div);
+        tapeEl.scrollTop = tapeEl.scrollHeight;
+      }
+
+      function appendClientLine(id, text, tagType) {
+        const div = document.createElement("div");
+        div.style.padding = "4px 8px";
+        div.style.marginBottom = "4px";
+        div.style.borderRadius = "6px";
+        if (tagType === "replay") {
+          div.style.background = "var(--amber-soft)";
+          div.style.color = "var(--amber)";
+          div.textContent = "⏪ [补帧 " + id + "] " + text;
+        } else {
+          div.style.background = "var(--green-soft)";
+          div.style.color = "var(--green)";
+          div.textContent = "✓ [" + id + "] " + text;
+        }
+        clientEl.appendChild(div);
+        clientEl.scrollTop = clientEl.scrollHeight;
+        lastClientId = id;
+        lastIdEl.textContent = id;
+      }
+
+      function tick() {
+        if (idx >= EVENTS.length) {
+          clearInterval(timer);
+          timer = null;
+          dropBtn.disabled = true;
+          reconnBtn.disabled = true;
+          pill.textContent = "状态：任务已到达终态 done";
+          pill.className = "tier-pill pill-green";
+          return;
+        }
+        const id = "17339000" + String(idx + 1).padStart(2, "0") + "-0";
+        const text = EVENTS[idx];
+        tape.push({ idx, id, text });
+        appendTapeLine(id, text, !online);
+        if (online) {
+          appendClientLine(id, text, "live");
+          wireEl.textContent = "实时收到帧 → id: " + id + " | data: " + text;
+        }
+        idx += 1;
+      }
+
+      startBtn.addEventListener("click", () => {
+        if (timer) return;
+        startBtn.disabled = true;
+        dropBtn.disabled = false;
+        pill.textContent = "状态：SSE 在线推流中";
+        pill.className = "tier-pill pill-green";
+        wireEl.textContent = "GET /v1/jobs/job_01J/events  (首次建立连接，cursor=0-0)";
+        tick();
+        timer = setInterval(tick, 1400);
+      });
+
+      dropBtn.addEventListener("click", () => {
+        online = false;
+        dropBtn.disabled = true;
+        reconnBtn.disabled = false;
+        pill.textContent = "状态：⚡ 电梯断网中（后台照常写 Redis）";
+        pill.className = "tier-pill pill-red";
+        wireEl.textContent = "网络已断开！平板本地暂存最后收到 ID：" + (lastClientId || "无");
+      });
+
+      reconnBtn.addEventListener("click", () => {
+        online = true;
+        reconnBtn.disabled = true;
+        if (idx < EVENTS.length) dropBtn.disabled = false;
+        pill.textContent = "状态：🔄 已重连恢复";
+        pill.className = "tier-pill pill-green";
+
+        if (resumeChk.checked) {
+          const missed = tape.filter((item) => !lastClientId || item.id > lastClientId);
+          wireEl.textContent =
+            "重连请求 → GET /v1/jobs/job_01J/events | Header Last-Event-ID: " +
+            (lastClientId || "无") +
+            " → 瞬间补帧 " + missed.length + " 条！";
+          missed.forEach((m) => appendClientLine(m.id, m.text, "replay"));
+        } else {
+          const warn = document.createElement("div");
+          warn.style.color = "var(--red)";
+          warn.style.padding = "4px 8px";
+          warn.textContent = "💥 未开启 Last-Event-ID：断网期间漏掉的进度永久丢失！";
+          clientEl.appendChild(warn);
+          wireEl.textContent = "传统模式重连：未报断点编号，后端从 $ 等新消息，漏帧已丢。";
+        }
+      });
+
+      resetBtn.addEventListener("click", () => {
+        if (timer) clearInterval(timer);
+        timer = null;
+        idx = 0;
+        tape = [];
+        online = true;
+        lastClientId = null;
+        startBtn.disabled = false;
+        dropBtn.disabled = true;
+        reconnBtn.disabled = true;
+        tapeEl.innerHTML = "";
+        clientEl.innerHTML = "";
+        lastIdEl.textContent = "无";
+        pill.textContent = "状态：待机";
+        pill.className = "tier-pill pill-blue";
+        wireEl.textContent = "HTTP 监视器：等待建立 SSE 长连接...";
+      });
+    })();
+  </script>
+</body>
+</html>

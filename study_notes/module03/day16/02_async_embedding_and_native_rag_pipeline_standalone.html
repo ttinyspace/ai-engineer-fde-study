@@ -1,0 +1,2287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Day 16 - 02｜【手写级】异步批量向量化、增量入库与带引用溯源的原生 RAG 完整闭环</title>
+  <style>
+/* Solar-CZ AI Hub · 离线交互式网页教材公共样式表 (宽屏自适应 + IDE 级代码排版 + 零外部依赖) */
+:root {
+  --bg: #f5f7fb;
+  --bg-soft: #ebeef6;
+  --card: #ffffff;
+  --card-alt: #f8fafc;
+  --border: #dfe4ee;
+  --border-strong: #c6d0e1;
+  --text: #1f2937;
+  --text-strong: #0f172a;
+  --muted: #5b6779;
+  --accent: #4f46e5;
+  --accent-soft: #eef2ff;
+  --accent-border: #c7d2fe;
+  --red: #dc2626;
+  --red-soft: #fef2f2;
+  --red-border: #fecaca;
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --amber-border: #fde68a;
+  --green: #059669;
+  --green-soft: #ecfdf5;
+  --green-border: #a7f3d0;
+  --blue: #0284c7;
+  --blue-soft: #f0f9ff;
+  --blue-border: #bae6fd;
+
+  /* 浅色模式 IDE 级护眼代码主题 (GitHub Light 风格，正体无斜体) */
+  --code-bg: #f6f8fa;
+  --code-header: #edf1f7;
+  --code-border: #d8dee9;
+  --code-text: #1f2328;
+  --code-lineno: #8c959f;
+  --code-add-bg: #dafbe1;
+  --code-add-border: #1a7f37;
+  --code-copy-bg: #ffffff;
+  --code-copy-text: #334155;
+  --tok-kw: #cf222e;
+  --tok-str: #0a3069;
+  --tok-cmt: #57606a;
+  --tok-num: #0550ae;
+  --tok-dec: #953800;
+  --tok-fn: #6639ba;
+
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 8px 28px rgba(15, 23, 42, 0.06);
+  --radius: 14px;
+  --radius-sm: 10px;
+  --font-sans: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "Fira Code", Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+}
+
+[data-theme="dark"] {
+  --bg: #0d1117;
+  --bg-soft: #131922;
+  --card: #161b22;
+  --card-alt: #1c222b;
+  --border: #2b3441;
+  --border-strong: #3d4859;
+  --text: #e6edf3;
+  --text-strong: #ffffff;
+  --muted: #94a3b8;
+  --accent: #818cf8;
+  --accent-soft: rgba(99, 102, 241, 0.16);
+  --accent-border: rgba(129, 140, 248, 0.35);
+  --red: #f87171;
+  --red-soft: rgba(220, 38, 38, 0.15);
+  --red-border: rgba(248, 113, 113, 0.35);
+  --amber: #fbbf24;
+  --amber-soft: rgba(217, 119, 6, 0.15);
+  --amber-border: rgba(251, 191, 36, 0.35);
+  --green: #34d399;
+  --green-soft: rgba(5, 150, 105, 0.16);
+  --green-border: rgba(52, 211, 153, 0.35);
+  --blue: #38bdf8;
+  --blue-soft: rgba(2, 132, 199, 0.16);
+  --blue-border: rgba(56, 189, 248, 0.35);
+
+  /* 深色模式 IDE 级代码主题 (GitHub Dark 风格，正体无斜体) */
+  --code-bg: #121721;
+  --code-header: #1a2130;
+  --code-border: #2d374a;
+  --code-text: #e6edf3;
+  --code-lineno: #6e7681;
+  --code-add-bg: rgba(46, 160, 67, 0.22);
+  --code-add-border: #3fb950;
+  --code-copy-bg: rgba(255, 255, 255, 0.08);
+  --code-copy-text: #e2e8f0;
+  --tok-kw: #ff7b72;
+  --tok-str: #a5d6ff;
+  --tok-cmt: #8b949e;
+  --tok-num: #79c0ff;
+  --tok-dec: #ffa657;
+  --tok-fn: #d2a8ff;
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.75;
+  font-size: 16.5px;
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+code:not(pre code) {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--bg-soft);
+  color: var(--accent);
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+}
+
+/* 顶部阅读进度条 */
+#read-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 3px;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent), #06b6d4);
+  z-index: 9999;
+  transition: width 0.08s linear;
+}
+
+/* 吸顶顶栏 (适配 33 寸大屏) */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 900;
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar-inner {
+  max-width: 1560px;
+  width: 92vw;
+  margin: 0 auto;
+  padding: 11px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.brand-link {
+  font-weight: 800;
+  font-size: 1rem;
+  color: var(--text-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nav-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nav-pill {
+  font-size: 0.88rem;
+  padding: 6px 13px;
+  border-radius: 999px;
+  color: var(--muted);
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.nav-pill:hover {
+  background: var(--bg-soft);
+  color: var(--text-strong);
+  text-decoration: none;
+}
+
+.nav-pill.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+  font-weight: 700;
+}
+
+.theme-btn {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-family: inherit;
+  transition: all 0.15s ease;
+}
+
+.theme-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 宽屏双栏外框 */
+.page-shell {
+  max-width: 1560px;
+  width: 92vw;
+  margin: 0 auto;
+  padding: 28px 0 72px;
+  display: grid;
+  grid-template-columns: 245px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.page-shell.no-toc {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1440px;
+}
+
+/* 左侧吸顶自动目录 */
+.toc-sidebar {
+  position: sticky;
+  top: 74px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 14px;
+  box-shadow: var(--shadow-sm);
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+}
+
+.toc-title {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+#toc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.toc-link {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  line-height: 1.42;
+  color: var(--muted);
+  border-left: 3px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.toc-link:hover {
+  background: var(--bg-soft);
+  color: var(--text-strong);
+  text-decoration: none;
+}
+
+.toc-link.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-left-color: var(--accent);
+  font-weight: 700;
+}
+
+.main-content {
+  min-width: 0;
+}
+
+/* Hero 头 */
+.hero {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 30px 34px;
+  box-shadow: var(--shadow-md);
+  margin-bottom: 26px;
+  position: relative;
+  overflow: hidden;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--accent), #06b6d4, #10b981);
+}
+
+.hero-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.hero h1 {
+  margin: 8px 0 12px;
+  font-size: 1.88rem;
+  line-height: 1.32;
+  color: var(--text-strong);
+}
+
+.hero-lead {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 1.05rem;
+}
+
+.meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.meta-row strong {
+  color: var(--text-strong);
+}
+
+/* 章节卡片 */
+.section-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px 32px;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 24px;
+  scroll-margin-top: 76px;
+}
+
+.section-card h2 {
+  margin: 0 0 16px;
+  font-size: 1.38rem;
+  color: var(--text-strong);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.section-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.94rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.section-card h3 {
+  margin: 22px 0 10px;
+  font-size: 1.12rem;
+  color: var(--text-strong);
+}
+
+/* 双栏对比卡 */
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+  margin-top: 14px;
+}
+
+.compare-box {
+  border-radius: var(--radius-sm);
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+}
+
+.compare-box.bad {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+}
+
+.compare-box.good {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+}
+
+.compare-title {
+  font-weight: 700;
+  font-size: 1rem;
+  margin-bottom: 10px;
+  color: var(--text-strong);
+}
+
+.compare-box ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.compare-box li + li {
+  margin-top: 8px;
+}
+
+/* 疑问 → 白话 → 正式知识点 拆解卡 */
+.concept-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.concept-card {
+  border: 1px solid var(--border);
+  border-top: 4px solid var(--accent);
+  border-radius: var(--radius-sm);
+  padding: 18px 20px;
+  background: var(--card-alt);
+}
+
+.concept-q {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--amber);
+  margin-bottom: 8px;
+}
+
+.concept-title {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--text-strong);
+  margin-bottom: 8px;
+}
+
+.concept-card p {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+/* 前置三档分级卡片 */
+.tier-card {
+  border-radius: var(--radius-sm);
+  padding: 18px 22px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-left-width: 5px;
+  background: var(--card-alt);
+}
+
+.tier-must {
+  border-left-color: var(--red);
+  background: color-mix(in srgb, var(--red-soft) 50%, var(--card));
+}
+
+.tier-pitfall {
+  border-left-color: var(--amber);
+  background: color-mix(in srgb, var(--amber-soft) 50%, var(--card));
+}
+
+.tier-lookup {
+  border: 1px solid var(--green-border);
+  border-left: 5px solid var(--green);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--green-soft) 45%, var(--card));
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+
+.tier-lookup summary {
+  padding: 14px 18px;
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--text-strong);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tier-lookup summary::-webkit-details-marker {
+  display: none;
+}
+
+.tier-lookup summary::after {
+  content: "点击展开速查 ▾";
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--green);
+}
+
+.tier-lookup[open] summary::after {
+  content: "收起 ▴";
+}
+
+.tier-lookup-body {
+  padding: 4px 18px 18px;
+  border-top: 1px dashed var(--green-border);
+}
+
+.tier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.tier-pill {
+  font-size: 0.8rem;
+  font-weight: 800;
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.pill-red { background: var(--red-soft); color: var(--red); border: 1px solid var(--red-border); }
+.pill-amber { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+.pill-green { background: var(--green-soft); color: var(--green); border: 1px solid var(--green-border); }
+.pill-blue { background: var(--blue-soft); color: var(--blue); border: 1px solid var(--blue-border); }
+
+/* 状态指示灯轨道（非按钮形态，防止误点） */
+.state-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  border: 1px dashed var(--border-strong);
+  margin-bottom: 12px;
+}
+
+.state-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: var(--bg-soft);
+}
+
+.state-lamp.is-on {
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid var(--green-border);
+}
+
+.state-lamp.is-warn {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border: 1px solid var(--amber-border);
+}
+
+/* 提醒 / 温故小卡片 */
+.callout {
+  border-radius: var(--radius-sm);
+  padding: 15px 19px;
+  margin: 16px 0;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+}
+
+.callout.info {
+  background: var(--blue-soft);
+  border-color: var(--blue-border);
+}
+
+.callout.warn {
+  background: var(--amber-soft);
+  border-color: var(--amber-border);
+}
+
+.callout.pain {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+}
+
+.callout-title {
+  font-weight: 700;
+  margin-bottom: 6px;
+  color: var(--text-strong);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 互动沙盒容器 */
+.lab-box {
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius);
+  background: var(--card-alt);
+  overflow: hidden;
+  margin: 18px 0;
+}
+
+.lab-header {
+  padding: 12px 18px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lab-title {
+  font-weight: 700;
+  color: var(--accent);
+  font-size: 0.98rem;
+}
+
+.lab-controls {
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+  background: var(--card);
+}
+
+.btn {
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--text-strong);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.btn-primary:hover:not(:disabled) {
+  color: #ffffff;
+  filter: brightness(1.08);
+}
+
+.btn-danger {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red);
+}
+
+.btn-success {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green);
+}
+
+.lab-stage {
+  padding: 20px;
+}
+
+.lab-inspector {
+  margin-top: 14px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  border-radius: var(--radius-sm);
+  padding: 15px 18px;
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  line-height: 1.65;
+  overflow-x: auto;
+  border: 1px solid var(--code-border);
+}
+
+/* SVG 动画与可点击节点 */
+.svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.svg-wrap svg {
+  width: 100%;
+  height: auto;
+  min-width: 680px;
+  display: block;
+}
+
+.svg-node {
+  cursor: pointer;
+  transition: transform 0.15s ease, filter 0.15s ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.svg-node rect,
+.svg-node polygon,
+.svg-node circle,
+.svg-node path {
+  pointer-events: all;
+}
+
+.svg-node text {
+  pointer-events: none;
+  user-select: none;
+}
+
+.svg-node:hover {
+  transform: scale(1.025);
+}
+
+.svg-node.active rect,
+.svg-node.active polygon,
+.svg-node.active circle {
+  stroke: var(--accent) !important;
+  stroke-width: 3px !important;
+  filter: drop-shadow(0 0 8px rgba(79, 70, 229, 0.4));
+}
+
+.flow-dash {
+  stroke-dasharray: 8 6;
+  animation: dashFlow 1.2s linear infinite;
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+/* 代码块与 V0/V1/V2 步进器 */
+.stepper {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--card);
+  margin: 18px 0;
+}
+
+.stepper-tabs {
+  display: flex;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.step-btn {
+  flex: 1;
+  min-width: 170px;
+  padding: 13px 16px;
+  border: none;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.step-btn:hover {
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+}
+
+.step-btn.active {
+  color: var(--accent);
+  background: var(--card);
+  border-bottom-color: var(--accent);
+}
+
+.step-panel {
+  display: none;
+  padding: 20px 24px;
+}
+
+.step-panel.active {
+  display: block;
+}
+
+.syntax-tip {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  padding: 13px 16px;
+  margin-bottom: 14px;
+  font-size: 0.95rem;
+}
+
+/* IDE 级护眼代码容器 */
+.code-wrap {
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--code-border);
+  background: var(--code-bg);
+  margin: 14px 0;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 16px;
+  background: var(--code-header);
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-family: var(--font-mono);
+  border-bottom: 1px solid var(--code-border);
+}
+
+.copy-btn {
+  background: var(--code-copy-bg);
+  color: var(--code-copy-text);
+  border: 1px solid var(--code-border);
+  border-radius: 6px;
+  padding: 4px 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+pre {
+  margin: 0;
+  padding: 16px 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 15.5px;
+  line-height: 1.78;
+  color: var(--code-text);
+  counter-reset: code-ln;
+}
+
+pre code {
+  display: block;
+}
+
+.code-line {
+  display: block;
+  padding: 0 18px 0 0;
+  border-left: 3px solid transparent;
+  counter-increment: code-ln;
+  white-space: pre;
+}
+
+.code-line::before {
+  content: counter(code-ln);
+  display: inline-block;
+  width: 3.1em;
+  padding-right: 14px;
+  margin-right: 10px;
+  text-align: right;
+  color: var(--code-lineno);
+  border-right: 1px solid var(--code-border);
+  user-select: none;
+}
+
+.code-line.hl-add {
+  background: var(--code-add-bg);
+  border-left-color: var(--code-add-border);
+}
+
+/* 单遍语法高亮 token 颜色（严禁斜体，保证中文注释锐利） */
+.tok-kw { color: var(--tok-kw); font-weight: 600; }
+.tok-str { color: var(--tok-str); }
+.tok-cmt { color: var(--tok-cmt); font-style: normal; }
+.tok-num { color: var(--tok-num); }
+.tok-dec { color: var(--tok-dec); }
+.tok-fn { color: var(--tok-fn); font-weight: 600; }
+
+/* 生产选型矩阵 */
+.prod-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+  margin: 14px 0;
+}
+
+.prod-card {
+  background: var(--card-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 18px;
+}
+
+.prod-card h4 {
+  margin: 8px 0 8px;
+  font-size: 1.05rem;
+  color: var(--text-strong);
+}
+
+.interview-quote {
+  margin-top: 16px;
+  padding: 16px 20px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, var(--accent-soft), var(--blue-soft));
+  border: 1px solid var(--accent-border);
+}
+
+/* 自测卡片 */
+.quiz-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 18px 20px;
+  background: var(--card-alt);
+  margin-bottom: 16px;
+}
+
+.quiz-q {
+  font-weight: 700;
+  color: var(--text-strong);
+  margin-bottom: 12px;
+}
+
+.quiz-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quiz-opt {
+  text-align: left;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.94rem;
+  transition: all 0.15s ease;
+}
+
+.quiz-opt:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.quiz-opt.is-correct {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green);
+  font-weight: 700;
+}
+
+.quiz-opt.is-wrong {
+  background: var(--red-soft);
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.quiz-explain {
+  display: none;
+  margin-top: 12px;
+  padding: 12px 15px;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px dashed var(--border-strong);
+  font-size: 0.92rem;
+}
+
+.quiz-explain.show {
+  display: block;
+}
+
+.quiz-actions {
+  display: none;
+  margin-top: 10px;
+  justify-content: flex-end;
+}
+
+.quiz-actions.show {
+  display: flex;
+}
+
+/* 表格 */
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0;
+  font-size: 0.94rem;
+}
+
+table.data-table th,
+table.data-table td {
+  border: 1px solid var(--border);
+  padding: 10px 13px;
+  text-align: left;
+  vertical-align: top;
+}
+
+table.data-table th {
+  background: var(--bg-soft);
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+/* 卡片网格 */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 16px;
+  margin: 14px 0;
+}
+
+.nav-card {
+  display: block;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 20px;
+  color: var(--text);
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.nav-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+  text-decoration: none;
+}
+
+.nav-card h3 {
+  margin: 10px 0 6px;
+  font-size: 1.06rem;
+  color: var(--text-strong);
+}
+
+.nav-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+/* 底部翻页 */
+.lesson-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.footer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  color: var(--text-strong);
+  font-weight: 600;
+  font-size: 0.94rem;
+}
+
+.footer-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* 进度条 */
+.meter-track {
+  width: 100%;
+  height: 12px;
+  background: var(--bg-soft);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.meter-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent), #10b981);
+  transition: width 0.25s ease, background 0.25s ease;
+}
+
+/* 响应式折叠侧栏 */
+@media (max-width: 1180px) {
+  .page-shell {
+    grid-template-columns: minmax(0, 1fr);
+    width: 94vw;
+  }
+  .toc-sidebar {
+    display: none;
+  }
+  .concept-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .hero { padding: 20px 18px; }
+  .section-card { padding: 20px 16px; }
+  .hero h1 { font-size: 1.42rem; }
+  pre { font-size: 14px; }
+}
+
+
+/* Standalone 手机浏览器深度自适应补丁（含 iPad / Safari 安全区） */
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+body, p, li, code:not(pre code), .callout, .tier-lookup-body, .lab-inspector, .hero-lead {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.svg-wrap, pre, .table-scroll {
+  -webkit-overflow-scrolling: touch;
+}
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+.table-swipe-hint {
+  display: none;
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin: 10px 0 4px;
+  text-align: right;
+}
+/* 手机端可折叠目录（默认桌面端隐藏，≤1180px 自动显示） */
+.mobile-toc {
+  display: none;
+  margin-bottom: 18px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.mobile-toc summary {
+  padding: 12px 16px;
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-strong);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mobile-toc summary::-webkit-details-marker {
+  display: none;
+}
+.mobile-toc summary::after {
+  content: "展开 ▾";
+  font-size: 0.82rem;
+  color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.mobile-toc[open] summary::after {
+  content: "收起 ▴";
+}
+.mobile-toc-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 12px 12px;
+  border-top: 1px dashed var(--border);
+  gap: 4px;
+}
+.mobile-toc-link {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--text);
+  background: var(--bg-soft);
+}
+.mobile-toc-link:active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.lab-inspector {
+  font-family: var(--font-sans);
+  white-space: normal;
+  line-height: 1.68;
+}
+.tier-lookup summary {
+  align-items: flex-start;
+}
+.tier-lookup summary::after {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-top: 2px;
+}
+
+@media (max-width: 1180px) {
+  .mobile-toc {
+    display: block;
+  }
+  .page-shell {
+    width: 94vw;
+    padding: 18px 0 48px;
+  }
+}
+
+@media (max-width: 768px) {
+  .table-swipe-hint {
+    display: block;
+  }
+  .table-scroll {
+    margin: 0 0 14px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  table.data-table {
+    min-width: 520px;
+    margin: 0;
+    white-space: normal;
+    font-size: 0.86rem;
+  }
+  table.data-table th,
+  table.data-table td {
+    padding: 8px 10px;
+    line-height: 1.55;
+    word-break: break-word;
+  }
+  .topbar-inner {
+    width: 94vw;
+    padding: 9px 0;
+  }
+}
+
+@media (max-width: 640px) {
+  body {
+    font-size: 15.5px;
+    line-height: 1.68;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+  }
+  .topbar-inner {
+    width: 100%;
+    padding: 8px 12px;
+    gap: 8px;
+    align-items: center;
+  }
+  .brand-link {
+    font-size: 0.92rem;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .theme-btn {
+    padding: 5px 11px;
+    font-size: 0.8rem;
+    flex-shrink: 0;
+    min-height: 34px;
+  }
+  .nav-pills {
+    order: 3;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .nav-pill {
+    text-align: center;
+    padding: 7px 8px;
+    font-size: 0.8rem;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .page-shell {
+    width: 100%;
+    padding: 12px 10px 44px;
+  }
+  .hero {
+    padding: 18px 14px;
+    margin-bottom: 16px;
+    border-radius: 12px;
+  }
+  .hero h1 {
+    font-size: 1.28rem;
+    line-height: 1.38;
+  }
+  .hero-lead {
+    font-size: 0.94rem;
+    margin-bottom: 12px;
+  }
+  .meta-row {
+    gap: 8px;
+    font-size: 0.82rem;
+    flex-direction: column;
+  }
+  .section-card {
+    padding: 18px 14px;
+    margin-bottom: 14px;
+    border-radius: 12px;
+    scroll-margin-top: 108px;
+  }
+  .section-card h2 {
+    font-size: 1.12rem;
+    line-height: 1.38;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .section-num {
+    width: 26px;
+    height: 26px;
+    font-size: 0.84rem;
+  }
+  .section-card h3 {
+    font-size: 1.02rem;
+    margin: 18px 0 8px;
+  }
+  .section-card ul,
+  .section-card ol {
+    padding-left: 18px;
+  }
+  .callout {
+    padding: 12px 13px;
+    font-size: 0.9rem;
+  }
+  .lab-header {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  .lab-title {
+    font-size: 0.9rem;
+  }
+  .lab-stage {
+    padding: 12px 10px;
+  }
+  .svg-wrap svg {
+    min-width: 660px;
+  }
+  .lab-inspector {
+    padding: 12px 12px;
+    font-size: 0.88rem;
+    margin-top: 10px;
+  }
+  .code-head {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: 0.78rem;
+  }
+  .code-head span {
+    word-break: break-all;
+  }
+  .copy-btn {
+    min-height: 34px;
+    padding: 5px 12px;
+    font-size: 0.78rem;
+    flex-shrink: 0;
+  }
+  pre {
+    font-size: 12.5px;
+    line-height: 1.65;
+    padding: 12px 0;
+  }
+  .code-line {
+    padding: 0 12px 0 0;
+  }
+  .code-line::before {
+    width: 2.3em;
+    padding-right: 8px;
+    margin-right: 8px;
+  }
+  .tier-lookup summary {
+    padding: 12px 13px;
+    font-size: 0.92rem;
+  }
+  .tier-lookup-body {
+    padding: 6px 13px 14px;
+    font-size: 0.9rem;
+  }
+  .calc-grid {
+    grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 12px;
+  }
+  .calc-field select,
+  .calc-field input {
+    font-size: 16px;
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+  .calc-result-row {
+    grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 10px;
+  }
+  .calc-metric {
+    padding: 10px 12px;
+  }
+  .lesson-footer {
+    flex-direction: column;
+    align-items: stretch;
+    margin-top: 18px;
+    padding-top: 16px;
+    gap: 10px;
+  }
+  .footer-btn {
+    justify-content: center;
+    min-height: 46px;
+    width: 100%;
+    font-size: 0.92rem;
+  }
+}
+
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="brand-link">⚡ Solar-CZ Day 16</span>
+      <div class="nav-pills">
+        <a class="nav-pill" href="./01_qdrant_deployment_and_vector_storage_standalone.html">01 Qdrant 存储</a>
+        <a class="nav-pill active" href="./02_async_embedding_and_native_rag_pipeline_standalone.html">02 原生 RAG</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 16 · 02（【手写级】异步批量入库与带引用溯源原生 RAG）</span>
+        </div>
+        <h1>【手写级】异步批量向量化、增量入库与带引用溯源的原生 RAG 完整闭环</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 已核验【核验回执】</div>
+          <p style="margin:0;">
+            本篇 4 个核心模块（<code>embedder.py</code>、<code>parent_store.py</code>、<code>vector_store.py</code>、<code>native_rag.py</code>）与 <code>tests/test_native_rag.py</code> 已在本机 <strong><code>qdrant-client 1.20.1</code></strong> + <strong><code>openai 3.62.2</code></strong> + <strong>Python 3.12.10</strong> 下，基于 Day 14 真实 21 页样本通过 <code>uv run pytest</code>（35/35 全过）与 <code>uv run ruff check</code>（0 告警）。
+          </p>
+        </div>
+        <p class="hero-lead">
+          上一篇已经定好 Qdrant + SQLite 双轨存储方案，这一篇不依赖任何重型 RAG 框架，顺着<strong>“离线批量灌库 → 在线检索回表带引用问答”</strong>两条数据流，把 4 个手写模块逐环写透并跑通 21 页真实样本。
+        </p>
+        <div class="meta-row">
+          <span>📁 代码目录：<code>stage2_code/src/solar_cz_ai/rag/</code></span>
+          <span>🧪 测试文件：<code>stage2_code/tests/test_native_rag.py</code></span>
+          <span>📄 同名笔记：<code>02_async_embedding_and_native_rag_pipeline.md</code></span>
+        </div>
+      </section>
+
+      <details class="mobile-toc" id="mobile-toc">
+        <summary>📑 本篇目录（点击展开跳转）</summary>
+        <nav class="mobile-toc-list" id="mobile-toc-list"></nav>
+      </details>
+
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 动笔前先看全貌：在线带引用问答的 5 步数据流与拒答分支</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击下面 6 个静态节点查看每一步的输入、处理与防线：
+        </p>
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 在线原生 RAG 检索回表与带引用溯源流程图</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看详情</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 980 205" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-r16" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="160" y1="68" x2="188" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <line x1="358" y1="68" x2="388" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <line x1="274" y1="106" x2="274" y2="136" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <text x="282" y="126" font-size="10" fill="#dc2626" font-weight="700">空召回</text>
+                <text x="364" y="60" font-size="10" fill="#047857" font-weight="700">有命中</text>
+                <line x1="564" y1="68" x2="594" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+                <line x1="764" y1="68" x2="794" y2="68" stroke="#64748b" stroke-width="2" marker-end="url(#arr-r16)"/>
+
+                <g class="svg-node" data-step="r1">
+                  <rect x="12" y="30" width="148" height="76" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="86" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#312e81">1. 提问向量化</text>
+                  <text x="86" y="78" text-anchor="middle" font-size="10" fill="#4338ca">非空校验 + 同模型</text>
+                  <text x="86" y="93" text-anchor="middle" font-size="10" fill="#4338ca">算出查询向量</text>
+                </g>
+
+                <g class="svg-node" data-step="r2">
+                  <rect x="190" y="30" width="168" height="76" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="274" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#78350f">2. 搜 Top-K 子块</text>
+                  <text x="274" y="78" text-anchor="middle" font-size="10" fill="#b45309">Qdrant query_points</text>
+                  <text x="274" y="93" text-anchor="middle" font-size="10" fill="#b45309">+ score_threshold 过滤</text>
+                </g>
+
+                <g class="svg-node" data-step="r2e">
+                  <rect x="190" y="138" width="168" height="56" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="274" y="162" text-anchor="middle" font-size="11" font-weight="700" fill="#991b1b">确定性拒答</text>
+                  <text x="274" y="180" text-anchor="middle" font-size="10" fill="#b91c1c">0 LLM 调用，杜绝幻觉</text>
+                </g>
+
+                <g class="svg-node" data-step="r3">
+                  <rect x="390" y="30" width="174" height="76" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="477" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">3. 父块保序去重回表</text>
+                  <text x="477" y="78" text-anchor="middle" font-size="10" fill="#0369a1">按 parent_id 去重</text>
+                  <text x="477" y="93" text-anchor="middle" font-size="10" fill="#0369a1">SQLite 批量取完整父块</text>
+                </g>
+
+                <g class="svg-node" data-step="r4">
+                  <rect x="596" y="30" width="168" height="76" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+                  <text x="680" y="59" text-anchor="middle" font-size="11" font-weight="700" fill="#4c1d95">4. 预算裁剪 + XML</text>
+                  <text x="680" y="78" text-anchor="middle" font-size="10" fill="#6d28d9">超 max_tokens 裁低分</text>
+                  <text x="680" y="93" text-anchor="middle" font-size="10" fill="#6d28d9">包进 &lt;evidence&gt; 隔离</text>
+                </g>
+
+                <g class="svg-node" data-step="r5">
+                  <rect x="796" y="30" width="172" height="76" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="882" y="57" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">5. 生成带引用回答</text>
+                  <text x="882" y="76" text-anchor="middle" font-size="10" fill="#047857">[来源: 文件名#P页码]</text>
+                  <text x="882" y="92" text-anchor="middle" font-size="10" fill="#047857">+ 结构化 citations</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="r1"><strong>[1. 提问向量化]</strong> 先做 <code>strip()</code> 非空校验，再用与入库<strong>完全同一个 Embedding 模型</strong>把问题转成查询向量。</div>
+              <div data-step-detail="r2"><strong>[2. 搜 Top-K 子块]</strong> 调用 <code>qdrant-client 1.20.1</code> 的 <code>query_points()</code>，传入 <code>limit=top_k</code> 与 <code>score_threshold</code> 拦截低分噪音。</div>
+              <div data-step-detail="r2e" style="display:none;"><strong>[确定性拒答]</strong> 知识库没依据时直接返回 <code>REFUSAL_MESSAGE</code>，<code>llm_caller</code> 调用次数严格为 0。</div>
+              <div data-step-detail="r3" style="display:none;"><strong>[3. 父块保序去重回表]</strong> 若多个子块命中同一父块，按最高分保留 1 次；跨页表自动还原 <code>文件名#P6-P7</code> 范围标签。</div>
+              <div data-step-detail="r4" style="display:none;"><strong>[4. 预算裁剪 + XML]</strong> 累计 Token 超过 <code>max_context_tokens</code> 时优先裁低分父块（首条最高分兜底保留），并把证据包进 XML 标签防提示词注入。</div>
+              <div data-step-detail="r5" style="display:none;"><strong>[5. 带引用回答]</strong> 返回 <code>RAGAnswer</code>，含模型回答文本与结构化 <code>citations</code>（页码、<code>bbox</code>、原文片段），供前端点击跳回原 PDF 高亮。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 按数据流逐环拆解 4 个手写模块与模型选型</h2>
+
+        <h3>环 1：异步批量 Embedding 客户端（<code>rag/embedder.py</code>）</h3>
+        <ul>
+          <li><strong>提前拦截空白串</strong>：防止混入 <code>""</code> 白撞上游 <code>400</code>；</li>
+          <li><strong>分批打包（<code>batch_size=32</code>）+ <code>asyncio.Semaphore(3)</code></strong>：往返次数砍掉 97%，同时不打爆网关限流墙；</li>
+          <li><strong>选择性退避重试</strong>：复用 Day 5 的 <code>is_retryable_llm_error</code>，仅重试 429 / 5xx / 超时，绝不重试 400 / 401 / <code>CancelledError</code>；</li>
+          <li><strong>按 <code>item.index</code> 重排 + 维度校验</strong>：防兼容网关乱序返回导致“A 切片挂上 B 向量”。</li>
+        </ul>
+
+        <h4>主流 Embedding 模型选型与硬件实账</h4>
+        <div class="table-swipe-hint">↔ 左右滑动表格查看完整列</div>
+        <div class="table-scroll"><table class="data-table">
+          <thead>
+            <tr>
+              <th>模型方案</th>
+              <th>协议 / 部署</th>
+              <th>输出维度</th>
+              <th>最大窗口</th>
+              <th>成本 / 显存实账</th>
+              <th>选型建议</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>OpenAI <code>text-embedding-3-small</code></strong></td>
+              <td>云端 API</td>
+              <td>默认 <strong><code>1536</code></strong>（支持裁剪）</td>
+              <td><code>8,192</code></td>
+              <td><strong><code>$0.02 / 1M tokens</code></strong></td>
+              <td>允许数据出境时的零运维首选</td>
+            </tr>
+            <tr>
+              <td><strong>BAAI <code>bge-m3</code></strong></td>
+              <td><strong>MIT 开源</strong></td>
+              <td>固定 <strong><code>1024</code></strong>（另支持 Sparse）</td>
+              <td><code>8,192</code></td>
+              <td>FP16 权重 <code>~2.27 GB</code>，单卡 <strong>4～8 GB 显存</strong></td>
+              <td><strong>内网私有化主力</strong>，无缝衔接 Day 17 混合检索</td>
+            </tr>
+            <tr>
+              <td><strong>Qwen3-Embedding</strong>（0.6B/4B/8B）</td>
+              <td><strong>Apache-2.0</strong></td>
+              <td>灵活可配（最高 <code>1024 / 4096</code>）</td>
+              <td><code>32,768</code></td>
+              <td><code>0.6B</code> 2～4G；<code>4B</code> 8～12G；<code>8B</code> 15～30G</td>
+              <td>中文长难文档极限精度（需独显）</td>
+            </tr>
+            <tr>
+              <td><strong><code>HashEmbeddingClient</code></strong></td>
+              <td>本仓测试替身</td>
+              <td>可配（如 <code>128/256</code>）</td>
+              <td>不限</td>
+              <td>零网络、零 API 费</td>
+              <td><strong>仅限离线单测，严禁生产！</strong></td>
+            </tr>
+          </tbody>
+        </table></div>
+
+        <h3>环 2：SQLite 父块存储与哈希台账（<code>rag/parent_store.py</code>）</h3>
+        <p style="margin-top:0;">
+          维护 <code>doc_registry</code>（哈希登记表）与 <code>parent_chunks</code>（父块全文表）。因为标准库 <code>sqlite3</code> 是同步磁盘 I/O，所有方法均通过 <strong><code>asyncio.to_thread()</code></strong> 卸载到工作线程防止阻塞 FastAPI 事件循环，并在 <code>finally</code> 里显式 <code>conn.close()</code> 防止 Windows 文件句柄泄漏。
+        </p>
+
+        <h3>环 3：Qdrant 封装与安全增量入库（<code>rag/vector_store.py</code>）</h3>
+        <p style="margin-top:0;">
+          只向 Qdrant <code>payload</code> 写入检索溯源与权限字段（<strong>故意不存冗长的 <code>embedding_text</code></strong> 省内存）。更新文档时严格执行：<strong>比对 SHA-256 → 先算完新向量 → 成功后按 <code>doc_id</code> 删旧点 → 写入新点并原子替换父块表</strong>。
+        </p>
+
+        <h3>环 4：原生检索 → 父块保序去重 → XML 隔离与拒答（<code>rag/native_rag.py</code>）</h3>
+        <p style="margin-top:0;">
+          举个数字例子：若 Qdrant 返回 4 条子块——<code>c1(0.92, p1, 90 tok)</code>、<code>c2(0.85, p2, 248 tok)</code>、<code>c3(0.81, p1 重复)</code>、<code>c4(0.60, p3, 280 tok)</code>，在预算 <code>400 tok</code> 下：<code>p1</code> 入选 → <code>p2</code> 入选（累计 338）→ <code>c3</code> 因 <code>p1</code> 已存在直接去重跳过 → <code>c4</code> 超预算被裁剪（<code>dropped_parents=1</code>）。若 0 命中，直接返回 <code>REFUSAL_MESSAGE</code>，零 LLM 调用。
+        </p>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 核心落地代码与 21 页真实样本实跑结果</h2>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/embedder.py（核心类节选）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">class OpenAICompatibleEmbedder:
+    """面向 OpenAI / DashScope / 硅基流动 / 本地 vLLM 等兼容接口的异步批量向量化器。"""
+
+    @retry(
+        retry=retry_if_exception(is_retryable_llm_error),
+        stop=stop_after_attempt(3),
+        wait=wait_exponential_jitter(multiplier=0.5, max=4.0),
+        before_sleep=before_sleep_log(logger, logging.WARNING),
+        reraise=True,
+    )
+    async def _embed_single_batch(self, batch: list[str]) -&gt; list[list[float]]:
+        kwargs: dict[str, Any] = {
+            "model": self.model,
+            "input": batch,
+            "timeout": self.timeout,
+        }
+        # openai 3.x 默认 Omit，仅显式指定维度时传入，避免兼容网关拒收 null
+        if self.dimensions is not None:
+            kwargs["dimensions"] = self.dimensions
+
+        resp = await self._client.embeddings.create(**kwargs)
+        # 关键防错位：按 item.index 排序还原顺序
+        ordered = sorted(resp.data, key=lambda item: item.index)
+        vectors = [list(item.embedding) for item in ordered]
+        if len(vectors) != len(batch):
+            raise ValueError(
+                f"Embedding 返回条数不匹配：期望 {len(batch)} 条，实际 {len(vectors)} 条"
+            )
+        for idx, vec in enumerate(vectors):
+            if len(vec) != self.dimension:
+                raise ValueError(
+                    f"Embedding 维度不匹配（batch[{idx}]）："
+                    f"期望 {self.dimension} 维，实际 {len(vec)} 维"
+                )
+        return vectors
+
+    async def embed_texts(self, texts: list[str]) -&gt; list[list[float]]:
+        if not texts:
+            return []
+        for idx, text in enumerate(texts):
+            if not text or not text.strip():
+                raise ValueError(
+                    f"待向量化文本第 {idx} 条为空白字符串，已提前拦截以防上游返回 HTTP 400"
+                )
+        batches = [texts[i : i + self.batch_size] for i in range(0, len(texts), self.batch_size)]
+        sem = asyncio.Semaphore(self.max_concurrency)
+
+        async def run_batch(batch: list[str]) -&gt; list[list[float]]:
+            async with sem:
+                return await self._embed_single_batch(batch)
+
+        batch_results = await asyncio.gather(*(run_batch(b) for b in batches))
+        return [vec for group in batch_results for vec in group]</code></pre>
+        </div>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/vector_store.py（安全增量编排）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">async def ingest_chunking_result(
+    result: ChunkingResult,
+    *,
+    embedder: EmbeddingClient,
+    vector_store: QdrantVectorStore,
+    parent_store: ParentStore,
+    force: bool = False,
+) -&gt; IngestReport:
+    await parent_store.init_schema()
+    await vector_store.ensure_collection(vector_size=embedder.dimension)
+
+    content_hash = compute_chunking_hash(result)
+    old_hash = await parent_store.get_doc_hash(result.doc_id)
+
+    if not force and old_hash == content_hash:
+        return IngestReport(
+            doc_id=result.doc_id,
+            status="skipped",
+            content_hash=content_hash,
+            parents_count=len(result.parents),
+            children_count=len(result.children),
+            deleted_old_version=False,
+        )
+
+    # 关键容错顺序：必须先算出新向量，成功后才允许清理旧版本数据
+    texts = [child.embedding_text for child in result.children]
+    vectors = await embedder.embed_texts(texts)
+
+    deleted_old = False
+    if old_hash is not None:
+        await vector_store.delete_by_doc_id(result.doc_id)
+        deleted_old = True
+
+    await vector_store.upsert_children(result.children, vectors)
+    source_file = (
+        result.parents[0].source_file
+        if result.parents
+        else (result.children[0].source_file if result.children else result.doc_id)
+    )
+    await parent_store.replace_document(
+        doc_id=result.doc_id,
+        source_file=source_file,
+        content_hash=content_hash,
+        parents=result.parents,
+        child_count=len(result.children),
+    )
+    return IngestReport(
+        doc_id=result.doc_id,
+        status="updated" if deleted_old else "ingested",
+        content_hash=content_hash,
+        parents_count=len(result.parents),
+        children_count=len(result.children),
+        deleted_old_version=deleted_old,
+    )</code></pre>
+        </div>
+
+        <p style="margin:8px 0;">
+          <strong>完整源码直达：</strong>
+          <code>embedder.py</code> ·
+          <code>parent_store.py</code> ·
+          <code>vector_store.py</code> ·
+          <code>native_rag.py</code> ·
+          <code>test_native_rag.py</code>
+        </p>
+
+        <h3>21 页真实样本实跑输出与测试回执</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>text · sms_api_mineru_4_4_6.json 端到端真实输出</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash">r1: {'doc_id': 'sms_api_v1', 'status': 'ingested', 'content_hash': '10d2b496e8c706db...', 'parents_count': 48, 'children_count': 69, 'deleted_old_version': False}
+r2: {'doc_id': 'sms_api_v1', 'status': 'skipped',  'content_hash': '10d2b496e8c706db...', 'parents_count': 48, 'children_count': 69, 'deleted_old_version': False}
+count: 69
+retrieved_child_count: 6 used_parent_count: 6
+  [1] sms_api.pdf#P6-P7  score=0.5305 sec='1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.3响应状态值说明'
+  [2] sms_api.pdf#P13    score=0.4793 sec='3 短信包发送 &gt; 3.3提交响应 &gt; 3.3.3响应状态值说明'
+  [3] sms_api.pdf#P13    score=0.4284 sec='3 短信包发送 &gt; 3.3提交响应 &gt; 3.3.3响应状态值说明'
+  [4] sms_api.pdf#P10    score=0.3972 sec='2 变量短信发送 &gt; 2.3提交响应 &gt; 2.3.3响应状态值说明'
+  [5] sms_api.pdf#P12-P13 score=0.3919 sec='3 短信包发送 &gt; 3.3提交响应 &gt; 3.3.2JSON 格式说明'
+  [6] sms_api.pdf#P6     score=0.3758 sec='1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.2JSON 格式说明'
+
+# 测试与代码规范全绿：
+# uv run pytest tests/test_native_rag.py ... -> 35 passed, 1 warning in 4.59s
+# uv run ruff check ... -> All checks passed!</code></pre>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">🔍 从真实输出发现的痛点（明天 Day 17 直接开刀！）</div>
+          <p style="margin:0;">提问精准命中了跨页大表 <code>sms_api.pdf#P6-P7</code>，但文档里 <code>1.3.3</code>、<code>2.3.3</code>、<code>3.3.3</code> 三节结构高度相似，且纯向量对“报警码 <code>ALM-304</code> vs <code>ALM-305</code>”这类精确编号极不敏感。明天（Day 17）我们将引入 <strong>中文 BM25 关键词检索 + RRF 倒数排名融合</strong> 彻底补齐这块短板。</p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 面试场景自测</h2>
+        <details class="tier-lookup" style="margin-bottom:12px;">
+          <summary><strong>面试题 1：</strong>批量调 Embedding API 灌库 10 万条切片时，必须做好哪几道工程防线？</summary>
+          <div class="tier-lookup-body">
+            ① 提前拦截空白串防 400；② 按 <code>batch_size</code> 分批减少 HTTP 往返；③ 用 <code>asyncio.Semaphore</code> 控制并发批数；④ 指数退避重试仅覆盖 429/5xx/超时，不重试 400/401/<code>CancelledError</code>；⑤ 按 <code>item.index</code> 排序还原顺序并校验条数与维度，防网关乱序错位。
+          </div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>面试题 2：</strong>为什么 0 命中时要写死拒答？多条子块命中同一父块时怎么处理？</summary>
+          <div class="tier-lookup-body">
+            0 命中直接返回确定性拒答，省一次 LLM 调用费用且杜绝模型凭记忆编造；多条子块命中同一父块时按得分降序用 <code>seen_parents</code> 保序去重，同一父块只喂给 LLM 一次，超预算时优先裁剪低分父块。
+          </div>
+        </details>
+      </section>
+      <footer class="lesson-footer">
+        <a class="footer-btn" href="./01_qdrant_deployment_and_vector_storage_standalone.html">← 上一篇：01 Qdrant 与双轨存储</a>
+        <a class="footer-btn" href="#top" onclick="window.scrollTo({top:0,behavior:'smooth'});return false;">↑ 回到顶部</a>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+/* Solar-CZ AI Hub · 离线交互式网页教材公共脚本 (安全异常隔离 + 宽屏目录 + 完整交互控制) */
+(function () {
+  "use strict";
+
+  const THEME_KEY = "solar_study_theme";
+
+  function safeGet(key) {
+    try {
+      return window.localStorage ? window.localStorage.getItem(key) : null;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function safeSet(key, val) {
+    try {
+      if (window.localStorage) window.localStorage.setItem(key, val);
+    } catch (_err) {
+      /* 忽略 file:// 沙盒限制 */
+    }
+  }
+
+  function initTheme() {
+    if (safeGet(THEME_KEY) === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    }
+    const btn = document.getElementById("theme-toggle");
+    if (!btn) return;
+    const syncLabel = () => {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      btn.textContent = isDark ? "☀️ 浅色阅读" : "🌙 深色极客";
+    };
+    syncLabel();
+    btn.addEventListener("click", () => {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      if (isDark) {
+        document.documentElement.removeAttribute("data-theme");
+        safeSet(THEME_KEY, "light");
+      } else {
+        document.documentElement.setAttribute("data-theme", "dark");
+        safeSet(THEME_KEY, "dark");
+      }
+      syncLabel();
+    });
+  }
+
+  function initReadProgress() {
+    const bar = document.getElementById("read-progress");
+    if (!bar) return;
+    const update = () => {
+      const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const pct = docHeight > 0 ? Math.min(100, Math.max(0, (scrollTop / docHeight) * 100)) : 0;
+      bar.style.width = pct.toFixed(1) + "%";
+    };
+    window.addEventListener("scroll", update, { passive: true });
+    update();
+  }
+
+  function initAutoToc() {
+    const tocList = document.getElementById("toc-list");
+    if (!tocList) return;
+    const headings = Array.from(document.querySelectorAll(".main-content section.section-card h2"));
+    if (headings.length === 0) return;
+
+    const links = headings.map((h2, idx) => {
+      const card = h2.closest("section.section-card");
+      const id = card && card.id ? card.id : "sec-" + (idx + 1);
+      if (card && !card.id) card.id = id;
+      const a = document.createElement("a");
+      a.className = "toc-link" + (idx === 0 ? " active" : "");
+      a.href = "#" + id;
+      a.textContent = h2.textContent.replace(/^\d+\s*/, "").trim();
+      tocList.appendChild(a);
+      return { id, card: card || h2, link: a };
+    });
+
+    const onScroll = () => {
+      let current = links[0];
+      for (const item of links) {
+        const rect = item.card.getBoundingClientRect();
+        if (rect.top <= 130) current = item;
+      }
+      links.forEach((item) => item.link.classList.toggle("active", item === current));
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+  }
+
+  function escapeHtml(str) {
+    return str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  /* 单遍正则词法高亮：绝不对已生成 HTML 标签二次替换 */
+  function highlightLine(text, lang) {
+    if (!text) return " ";
+    if (lang === "bash" || lang === "http" || lang === "redis") {
+      const re = /(#.*$|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:GET|POST|HTTP\/1\.1|XADD|XREAD|XRANGE|HSET|HGETALL|SET|EXPIRE|MAXLEN|BLOCK|STREAMS|NX|EX|uv|curl|docker)\b|\b\d+(?:\.\d+)?\b)/gm;
+      let out = "";
+      let last = 0;
+      let m;
+      while ((m = re.exec(text)) !== null) {
+        out += escapeHtml(text.slice(last, m.index));
+        const tok = m[0];
+        let cls = "tok-num";
+        if (tok.startsWith("#")) cls = "tok-cmt";
+        else if (tok.startsWith('"') || tok.startsWith("'")) cls = "tok-str";
+        else if (/^[A-Za-z]/.test(tok)) cls = "tok-kw";
+        out += '<span class="' + cls + '">' + escapeHtml(tok) + "</span>";
+        last = re.lastIndex;
+      }
+      out += escapeHtml(text.slice(last));
+      return out;
+    }
+
+    const pyRe = /(#.*$|"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@[A-Za-z_]\w*|\b(?:def|class)\s+[A-Za-z_]\w*|\b(?:async|await|return|yield|if|elif|else|for|while|try|except|finally|raise|import|from|as|with|in|not|and|or|is|None|True|False|pass|break|continue|match|case)\b|\b\d+(?:\.\d+)?\b)/gm;
+    let out = "";
+    let last = 0;
+    let m;
+    while ((m = pyRe.exec(text)) !== null) {
+      out += escapeHtml(text.slice(last, m.index));
+      const tok = m[0];
+      if (tok.startsWith("def ") || tok.startsWith("class ")) {
+        const parts = tok.split(/\s+/);
+        out += '<span class="tok-kw">' + escapeHtml(parts[0]) + '</span> <span class="tok-fn">' + escapeHtml(parts[1]) + "</span>";
+      } else {
+        let cls = "tok-num";
+        if (tok.startsWith("#")) cls = "tok-cmt";
+        else if (tok.startsWith('"') || tok.startsWith("'")) cls = "tok-str";
+        else if (tok.startsWith("@")) cls = "tok-dec";
+        else if (/^[A-Za-z_]/.test(tok)) cls = "tok-kw";
+        out += '<span class="' + cls + '">' + escapeHtml(tok) + "</span>";
+      }
+      last = pyRe.lastIndex;
+    }
+    out += escapeHtml(text.slice(last));
+    return out;
+  }
+
+  function initCodeBlocks() {
+    document.querySelectorAll("pre code[data-lang]").forEach((codeEl) => {
+      const lang = codeEl.getAttribute("data-lang") || "python";
+      const addLinesAttr = codeEl.getAttribute("data-add-lines") || "";
+      const addSet = new Set();
+      addLinesAttr.split(",").forEach((part) => {
+        const p = part.trim();
+        if (!p) return;
+        if (p.includes("-")) {
+          const bounds = p.split("-").map((n) => parseInt(n, 10));
+          if (!Number.isNaN(bounds[0]) && !Number.isNaN(bounds[1])) {
+            for (let i = bounds[0]; i <= bounds[1]; i++) addSet.add(i);
+          }
+        } else {
+          const n = parseInt(p, 10);
+          if (!Number.isNaN(n)) addSet.add(n);
+        }
+      });
+
+      const rawText = codeEl.textContent.replace(/^\n+|\n+$/g, "");
+      const lines = rawText.split("\n");
+      codeEl.innerHTML = lines
+        .map((line, idx) => {
+          const lineNo = idx + 1;
+          const cls = addSet.has(lineNo) ? "code-line hl-add" : "code-line";
+          return '<span class="' + cls + '">' + highlightLine(line, lang) + "</span>";
+        })
+        .join("");
+      codeEl.dataset.rawCode = rawText;
+    });
+
+    document.querySelectorAll(".code-wrap").forEach((wrap) => {
+      const btn = wrap.querySelector(".copy-btn");
+      const codeEl = wrap.querySelector("pre code");
+      if (!btn || !codeEl) return;
+      btn.addEventListener("click", async () => {
+        const txt = codeEl.dataset.rawCode || codeEl.textContent;
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(txt);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = txt;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          btn.textContent = "已复制 ✓";
+          setTimeout(() => {
+            btn.textContent = "复制代码";
+          }, 1800);
+        } catch (_err) {
+          btn.textContent = "请手动复制";
+        }
+      });
+    });
+  }
+
+  function initSteppers() {
+    document.querySelectorAll("[data-stepper]").forEach((stepper) => {
+      const btns = Array.from(stepper.querySelectorAll(".step-btn"));
+      const panels = Array.from(stepper.querySelectorAll(".step-panel"));
+      btns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.getAttribute("data-step-target");
+          btns.forEach((b) => b.classList.toggle("active", b === btn));
+          panels.forEach((p) =>
+            p.classList.toggle("active", p.getAttribute("data-step-panel") === target)
+          );
+        });
+      });
+    });
+  }
+
+  function initQuizzes() {
+    document.querySelectorAll(".quiz-card").forEach((card) => {
+      const opts = Array.from(card.querySelectorAll(".quiz-opt"));
+      const explain = card.querySelector(".quiz-explain");
+      let actions = card.querySelector(".quiz-actions");
+      if (!actions) {
+        actions = document.createElement("div");
+        actions.className = "quiz-actions";
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "btn";
+        resetBtn.textContent = "↺ 重做本题";
+        actions.appendChild(resetBtn);
+        card.appendChild(actions);
+      }
+      const resetBtn = actions.querySelector("button");
+
+      opts.forEach((opt) => {
+        opt.addEventListener("click", () => {
+          const isCorrect = opt.getAttribute("data-correct") === "true";
+          opts.forEach((o) => {
+            o.disabled = true;
+            if (o.getAttribute("data-correct") === "true") {
+              o.classList.add("is-correct");
+            } else if (o === opt && !isCorrect) {
+              o.classList.add("is-wrong");
+            }
+          });
+          if (explain) explain.classList.add("show");
+          actions.classList.add("show");
+        });
+      });
+
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          opts.forEach((o) => {
+            o.disabled = false;
+            o.classList.remove("is-correct", "is-wrong");
+          });
+          if (explain) explain.classList.remove("show");
+          actions.classList.remove("show");
+        });
+      }
+    });
+  }
+
+  function initFlowInspectors() {
+    document.querySelectorAll("[data-flow-root]").forEach((root) => {
+      const nodes = Array.from(root.querySelectorAll(".svg-node[data-step]"));
+      const details = Array.from(root.querySelectorAll("[data-step-detail]"));
+      const playBtn = root.querySelector("[data-flow-play]");
+      const prevBtn = root.querySelector("[data-flow-prev]");
+      const nextBtn = root.querySelector("[data-flow-next]");
+      const counterEl = root.querySelector("[data-flow-counter]");
+      let currentIdx = 0;
+      let timer = null;
+
+      function stopPlay() {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+          if (playBtn) playBtn.textContent = "▶ 自动演练";
+        }
+      }
+
+      function selectByIndex(idx) {
+        if (nodes.length === 0) return;
+        currentIdx = (idx + nodes.length) % nodes.length;
+        const stepKey = nodes[currentIdx].getAttribute("data-step");
+        nodes.forEach((n, i) => n.classList.toggle("active", i === currentIdx));
+        details.forEach((d) => {
+          d.style.display = d.getAttribute("data-step-detail") === stepKey ? "block" : "none";
+        });
+        if (counterEl) {
+          counterEl.textContent = "第 " + (currentIdx + 1) + " / " + nodes.length + " 步";
+        }
+      }
+
+      nodes.forEach((n, idx) => {
+        if (!n.hasAttribute("tabindex")) n.setAttribute("tabindex", "0");
+        n.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            stopPlay();
+            selectByIndex(idx);
+          }
+        });
+      });
+
+      root.addEventListener("click", (e) => {
+        const node = e.target && e.target.closest ? e.target.closest(".svg-node[data-step]") : null;
+        if (!node || !root.contains(node)) return;
+        const idx = nodes.indexOf(node);
+        if (idx !== -1) {
+          stopPlay();
+          selectByIndex(idx);
+        }
+      });
+
+      if (prevBtn) {
+        prevBtn.addEventListener("click", () => {
+          stopPlay();
+          selectByIndex(currentIdx - 1);
+        });
+      }
+
+      if (nextBtn) {
+        nextBtn.addEventListener("click", () => {
+          stopPlay();
+          selectByIndex(currentIdx + 1);
+        });
+      }
+
+      if (nodes.length > 0) {
+        selectByIndex(0);
+      }
+
+      if (playBtn && nodes.length > 0) {
+        playBtn.addEventListener("click", () => {
+          if (timer) {
+            stopPlay();
+            return;
+          }
+          if (currentIdx >= nodes.length - 1) selectByIndex(0);
+          playBtn.textContent = "⏸ 暂停演练";
+          timer = setInterval(() => {
+            if (currentIdx >= nodes.length - 1) {
+              stopPlay();
+              return;
+            }
+            selectByIndex(currentIdx + 1);
+          }, 2300);
+        });
+      }
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    [
+      initTheme,
+      initReadProgress,
+      initAutoToc,
+      initCodeBlocks,
+      initSteppers,
+      initQuizzes,
+      initFlowInspectors,
+    ].forEach((fn) => {
+      try {
+        fn();
+      } catch (err) {
+        if (window.console && console.error) console.error("Init error in", fn.name, err);
+      }
+    });
+  });
+})();
+
+  </script>
+
+  <script>
+    (function () {
+      document.addEventListener("DOMContentLoaded", function () {
+        const tocBox = document.getElementById("mobile-toc");
+        const tocList = document.getElementById("mobile-toc-list");
+        if (!tocBox || !tocList) return;
+        const headings = Array.from(document.querySelectorAll(".main-content section.section-card h2"));
+        headings.forEach(function (h2, idx) {
+          const card = h2.closest("section.section-card");
+          if (!card) return;
+          if (!card.id) card.id = "sec-" + (idx + 1);
+          const a = document.createElement("a");
+          a.className = "mobile-toc-link";
+          a.href = "#" + card.id;
+          a.textContent = h2.textContent.trim();
+          a.addEventListener("click", function () {
+            tocBox.open = false;
+          });
+          tocList.appendChild(a);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

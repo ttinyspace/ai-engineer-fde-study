@@ -1,0 +1,48 @@
+[project]
+name = "solar-cz-ai-hub"
+version = "0.1.0"
+description = "光伏拉晶制造 · 智能知识库与生产办理中枢 (Solar-CZ AI Hub)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "httpx>=0.27.0",
+    "openai>=1.55.0",
+    "tenacity>=9.0.0",
+    "structlog>=24.4.0",
+    "requests>=2.34.2",
+    "pandas>=3.1.2",
+    "tiktoken>=0.14.0",
+    "qdrant-client>=1.20.1",
+    "jieba>=0.42.1",
+    "rank-bm25>=0.2.2",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8.0",
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/solar_cz_ai"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

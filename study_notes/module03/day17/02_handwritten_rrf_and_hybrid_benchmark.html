@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 17 - 02｜【手写级】手算看懂 RRF 排名融合、3 步拆解混合检索代码与 3 组真实召回评测</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .rrf-controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      padding: 16px 18px;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+    .rrf-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--text-strong);
+    }
+    .rrf-field select,
+    .rrf-field input[type="range"] {
+      accent-color: var(--accent);
+    }
+    .rrf-field select {
+      padding: 7px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-soft);
+      color: var(--text-strong);
+      font-size: 0.88rem;
+    }
+    .rrf-val {
+      font-family: var(--font-mono);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .rrf-table-wrap {
+      padding: 14px 18px;
+      background: var(--bg-soft);
+      overflow-x: auto;
+    }
+    .rrf-bar-bg {
+      height: 8px;
+      border-radius: 99px;
+      background: var(--border);
+      overflow: hidden;
+      min-width: 90px;
+    }
+    .rrf-bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: var(--accent);
+    }
+    .rank-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: var(--bg-soft);
+      border: 1px solid var(--border-strong);
+      color: var(--text-strong);
+    }
+    .rank-top {
+      background: #dcfce7;
+      border-color: #16a34a;
+      color: #166534;
+    }
+    .rank-miss {
+      background: #fee2e2;
+      border-color: #dc2626;
+      color: #991b1b;
+    }
+    [data-theme="dark"] .rank-top {
+      background: rgba(22, 163, 74, 0.22);
+      color: #86efac;
+    }
+    [data-theme="dark"] .rank-miss {
+      background: rgba(220, 38, 38, 0.22);
+      color: #fca5a5;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day16/01_qdrant_deployment_and_vector_storage.html">Day 16 原生 RAG</a>
+        <a class="nav-pill" href="./01_chinese_tokenizer_bm25_and_hybrid_architecture.html">01 双路原理与 BM25</a>
+        <a class="nav-pill active" href="./02_handwritten_rrf_and_hybrid_benchmark.html">02 手算 RRF 与实测</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 17 · 02（【手写级】RRF 融合 + 双路检索编排 + 召回对比实验）</span>
+        </div>
+        <h1>【手写级】手算看懂 RRF 排名融合、3 步拆解混合检索代码与 3 组真实召回评测</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 已核验【核验回执】</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本文全部代码（<code>bm25_retriever.py</code>、<code>hybrid_retriever.py</code>、<code>native_rag.py</code>、<code>bench_hybrid_retrieval.py</code>）与 <code>tests/test_hybrid_retrieval.py</code> 已在 <strong><code>Python 3.12.10</code></strong> + <strong><code>jieba 0.42.1</code></strong> + <strong><code>rank-bm25 0.2.2</code></strong> + <strong><code>qdrant-client 1.20.1</code></strong> 下通过 <code>uv run pytest</code>（<strong>43/43 全过</strong>）与 <code>uv run ruff check</code>（<strong>0 告警</strong>）。<br/>
+            <strong>✅ 已核验：</strong>第 3 节完整收录 <strong>真实 <code>text-embedding-3-small</code>（1536d）</strong>、<strong>离线 <code>ConceptSemanticEmbedder</code></strong> 及 <strong>21 页真实 <code>sms_api_mineru_4_4_6.json</code></strong> 三组终端实跑数据。
+          </p>
+        </div>
+        <div class="meta-row">
+          <span>🧩 源文件：<code>rag/bm25_retriever.py</code> · <code>rag/hybrid_retriever.py</code> · <code>scripts/bench_hybrid_retrieval.py</code></span>
+          <span>📄 同名笔记：<a href="./02_handwritten_rrf_and_hybrid_benchmark.md">02_handwritten_rrf_and_hybrid_benchmark.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 为什么不能直接把“语义分 + BM25 分”相加？带你手算一遍 RRF</h2>
+
+        <h3>1.1 先看为什么不能直接相加，也不能用 Min-Max 归一化</h3>
+        <ol>
+          <li><strong>量纲根本不同</strong>：<code>Dense</code> 余弦相似度锁在 <code>-1.0 ~ 1.0</code>（常见 <code>0.3 ~ 0.9</code>），而 <code>BM25</code> 得分没有上限（常见 <code>0.0 ~ 25.0+</code>）。直接相加，<code>BM25</code> 波动 <code>2.0</code> 分就把向量相似度彻底淹没。</li>
+          <li><strong>Min-Max 归一化也会放进垃圾</strong>：哪怕把两边分数都拉到 <code>[0, 1]</code>，只要某次查询里 <code>BM25</code> 根本没搜到好东西（最高分只有 <code>1.8</code>），也会被硬拉伸成 <code>1.0</code> 反过来压倒 <code>0.92</code> 的真正答案。</li>
+        </ol>
+
+        <h3>1.2 手算一个 3 切片小例子，秒懂 <code>RRF</code></h3>
+        <p><strong><code>RRF</code>（Reciprocal Rank Fusion，倒数排名融合）</strong> 干脆扔掉原始分数，只认每一路里排第几名（从 <code>1</code> 开始）。假设平滑常数 <strong><code>k = 60</code></strong>、权重都为 <strong><code>1.0</code></strong>，规则很简单——<strong>排第 <code>rank</code> 名，就加 <code>1 / (k + rank)</code> 分</strong>：</p>
+        <ul>
+          <li><strong><code>Dense</code> 路榜单</strong>：<code>#1 切片 A</code>、<code>#2 切片 B</code>；<strong><code>BM25</code> 路榜单</strong>：<code>#1 切片 C</code>、<code>#2 切片 B</code>。</li>
+          <li><strong>手算总分</strong>：<code>切片 A = 1/(60+1) = 0.01639</code>；<code>切片 C = 1/(60+1) = 0.01639</code>；<strong><code>切片 B = 1/(60+2) + 1/(60+2) = 0.03226</code></strong>！</li>
+          <li><strong>结论</strong>：两路都排 <code>#2</code> 的 <strong><code>切片 B</code></strong> 得分几乎是单路 <code>#1</code> 的两倍，稳居总榜第一——这就是“<strong>双路共振</strong>”。</li>
+        </ul>
+
+        <p style="text-align:center;font-family:var(--font-mono);background:var(--bg-soft);padding:12px;border-radius:8px;border:1px solid var(--border);">
+          RRF(d) = Σ wᵣ / (k + rankᵣ(d))
+        </p>
+        <ul>
+          <li><strong>平滑常数 <code>k</code></strong>：<code>k=60</code>（行业经典值）非常偏爱双路共振；<code>k=2</code>（Qdrant <code>FusionQuery</code> 默认值）则会把头部排名差距剧烈放大。</li>
+          <li><strong>3 条工程护栏</strong>：① <strong>同路去重</strong>（同路出现重复 <code>chunk_id</code> 只计首次最高名次）；② <strong>平局决胜顺序（<code>Tie-breaker</code>）</strong>（同分固定按 <code>(-rrf_score, -len(matched_channels), min_rank, chunk_id)</code> 稳定排序）；③ <strong>双路权限严格对齐</strong>（融合前两边各自完成密级与车间域过滤）。</li>
+        </ul>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🧮 RRF 倒数排名融合交互验算台（纯精确数学公式，实时重算）</span>
+            <span class="tier-pill pill-blue">调 k 值与权重秒懂“双路共振”</span>
+          </div>
+          <div class="rrf-controls">
+            <label class="rrf-field">
+              预设场景
+              <select id="rrf-preset">
+                <option value="synergy" selected>双路共振（c_both 两路第2 vs 单路第1）</option>
+                <option value="q01">真实实测 Q01（ALM-304：Dense #7 vs BM25 #1）</option>
+                <option value="q07">真实实测 Q07（棱线没了：Dense #1 vs BM25 未命中）</option>
+              </select>
+            </label>
+            <label class="rrf-field">
+              平滑常数 k = <span id="rrf-k-val" class="rrf-val">60</span>
+              <input id="rrf-k" type="range" min="1" max="100" step="1" value="60" />
+            </label>
+            <label class="rrf-field">
+              Dense 权重 w<sub>dense</sub> = <span id="rrf-wd-val" class="rrf-val">1.0</span>
+              <input id="rrf-wd" type="range" min="0.1" max="5.0" step="0.1" value="1.0" />
+            </label>
+            <label class="rrf-field">
+              BM25 权重 w<sub>bm25</sub> = <span id="rrf-wb-val" class="rrf-val">1.0</span>
+              <input id="rrf-wb" type="range" min="0.1" max="5.0" step="0.1" value="1.0" />
+            </label>
+          </div>
+          <div class="rrf-table-wrap">
+            <table class="data-table" style="margin:0;">
+              <thead>
+                <tr>
+                  <th>融合排名</th>
+                  <th>候选切片</th>
+                  <th>Dense 名次</th>
+                  <th>BM25 名次</th>
+                  <th>贡献明细</th>
+                  <th>精确 RRF 得分</th>
+                  <th>对比条</th>
+                </tr>
+              </thead>
+              <tbody id="rrf-tbody"></tbody>
+            </table>
+            <p id="rrf-tip" style="margin:10px 0 0;font-size:0.86rem;color:var(--muted);"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 按数据流 3 步拆解核心代码逻辑</h2>
+        <ol style="margin-top:0;">
+          <li><strong>第 1 步（<code>bm25_retriever.py</code>）</strong>：<code>SolarTokenizer</code> 先用正则摘出工业编号保护，再交给一次性注入领域词典的 <code>jieba</code>；<code>BM25Index</code> 按 <code>doc_id</code> 整篇删旧换新防幽灵切片；搜索严格过三重防线（权限 / 真实词面交集 / <code>score &gt; 0</code>），并用 <code>asyncio.to_thread</code> 封装异步调用。</li>
+          <li><strong>第 2 步（<code>hybrid_retriever.py</code>）</strong>：<code>reciprocal_rank_fusion()</code> 实现 1-based RRF 与确定性排序；<code>HybridRetriever.retrieve()</code> 用 <code>asyncio.gather</code> 并行双路（<code>Dense</code> 带 <code>dense_score_threshold</code> 挡噪声）再融合；另附 <code>QdrantNativeHybridStore</code> 演示单库原生双向量方案。</li>
+          <li><strong>第 3 步（<code>native_rag.py</code>）</strong>：把 <code>FusedChild.child</code>（其 <code>score</code> 已更新为 <code>rrf_score</code>）原样传回 Day 16 的 <code>assemble_parent_context()</code>，原有 37 项单测零改动全过。</li>
+        </ol>
+
+        <h3>2.1 核心代码节选：<code>bm25_retriever.py</code>（<code>SolarTokenizer</code> 编号保护）</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/bm25_retriever.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">class SolarTokenizer:
+    """结合工业编号正则保护与 jieba 领域词典的轻量分词器。"""
+
+    def __init__(
+        self,
+        *,
+        domain_words: Iterable[str] = DEFAULT_DOMAIN_WORDS,
+        stopwords: Iterable[str] = DEFAULT_STOPWORDS,
+    ) -&gt; None:
+        self._tokenizer = jieba.Tokenizer()
+        # 初始化阶段一次性加载词典，避免每次请求重复加载带来的 CPU 抖动
+        self._tokenizer.initialize()
+        for word in domain_words:
+            w = word.strip()
+            if w:
+                self._tokenizer.add_word(w, freq=10000)
+        self._stopwords = {w.strip().lower() for w in stopwords if w.strip()}
+
+    def tokenize(self, text: str, *, for_search: bool = False) -&gt; list[str]:
+        """建库建议 for_search=True（cut_for_search）；查询建议 for_search=False（cut）。"""
+        cleaned = text.strip()
+        if not cleaned:
+            return []
+
+        tokens: list[str] = []
+        cursor = 0
+        # 先按工业编号切出“保护区”，仅把编号之间的普通文本交给 jieba 处理
+        for match in _CODE_TOKEN_RE.finditer(cleaned):
+            start, end = match.span()
+            if start &gt; cursor:
+                tokens.extend(self._cut_segment(cleaned[cursor:start], for_search=for_search))
+            tokens.append(match.group(0).lower())
+            cursor = end
+
+        if cursor &lt; len(cleaned):
+            tokens.extend(self._cut_segment(cleaned[cursor:], for_search=for_search))
+        return tokens</code></pre>
+        </div>
+
+        <h3>2.2 核心代码节选：<code>hybrid_retriever.py</code>（<code>reciprocal_rank_fusion</code> 完整实现）</h3>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/hybrid_retriever.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">def reciprocal_rank_fusion(
+    ranked_lists: dict[str, list[RetrievedChild]],
+    *,
+    k: int = 60,
+    weights: dict[str, float] | None = None,
+    top_k: int = 6,
+) -&gt; list[FusedChild]:
+    """手写标准 1-based 倒数排名融合（RRF）。"""
+    if k &lt;= 0:
+        raise ValueError("RRF 平滑常数 k 必须大于 0")
+    if top_k &lt;= 0:
+        raise ValueError("top_k 必须大于 0")
+
+    effective_weights = weights or {}
+    for ch_name in ranked_lists:
+        w = effective_weights.get(ch_name, 1.0)
+        if w &lt;= 0.0:
+            raise ValueError(f"通道 {ch_name!r} 的权重必须大于 0，当前为 {w}")
+
+    agg: dict[str, dict[str, object]] = {}
+    for channel, items in ranked_lists.items():
+        weight = effective_weights.get(channel, 1.0)
+        seen_in_channel: set[str] = set()
+        rank = 0
+        for item in items:
+            if item.chunk_id in seen_in_channel:
+                continue  # 同路去重，仅计入首次出现的最高名次
+            seen_in_channel.add(item.chunk_id)
+            rank += 1
+
+            contribution = weight / (k + rank)
+            entry = agg.get(item.chunk_id)
+            if entry is None:
+                entry = {
+                    "child": item,
+                    "rrf_score": 0.0,
+                    "dense_rank": None,
+                    "sparse_rank": None,
+                    "dense_score": None,
+                    "sparse_score": None,
+                    "matched_channels": [],
+                    "min_rank": rank,
+                }
+                agg[item.chunk_id] = entry
+
+            entry["rrf_score"] = float(entry["rrf_score"]) + contribution  # type: ignore[arg-type]
+            entry["min_rank"] = min(int(entry["min_rank"]), rank)  # type: ignore[arg-type]
+            channels: list[str] = entry["matched_channels"]  # type: ignore[assignment]
+            channels.append(channel)
+
+            if channel == "dense":
+                entry["dense_rank"] = rank
+                entry["dense_score"] = item.score
+            elif channel in ("bm25", "sparse"):
+                entry["sparse_rank"] = rank
+                entry["sparse_score"] = item.score
+
+    sorted_entries = sorted(
+        agg.items(),
+        key=lambda kv: (
+            -float(kv[1]["rrf_score"]),  # type: ignore[arg-type]
+            -len(kv[1]["matched_channels"]),  # type: ignore[arg-type]
+            int(kv[1]["min_rank"]),  # type: ignore[arg-type]
+            kv[0],
+        ),
+    )
+
+    fused: list[FusedChild] = []
+    for _cid, entry in sorted_entries[:top_k]:
+        base_child: RetrievedChild = entry["child"]  # type: ignore[assignment]
+        rrf_score = float(entry["rrf_score"])  # type: ignore[arg-type]
+        fused.append(
+            FusedChild(
+                child=base_child.model_copy(update={"score": rrf_score}),
+                rrf_score=rrf_score,
+                dense_rank=entry["dense_rank"],  # type: ignore[arg-type]
+                sparse_rank=entry["sparse_rank"],  # type: ignore[arg-type]
+                dense_score=entry["dense_score"],  # type: ignore[arg-type]
+                sparse_score=entry["sparse_score"],  # type: ignore[arg-type]
+                matched_channels=list(entry["matched_channels"]),  # type: ignore[arg-type]
+            )
+        )
+    return fused</code></pre>
+        </div>
+        <p style="font-size:0.9rem;color:var(--muted);">
+          完整源文件：<a href="../../../stage2_code/src/solar_cz_ai/rag/bm25_retriever.py">bm25_retriever.py</a> · <a href="../../../stage2_code/src/solar_cz_ai/rag/hybrid_retriever.py">hybrid_retriever.py</a> · <a href="../../../stage2_code/src/solar_cz_ai/rag/native_rag.py">native_rag.py</a> · <a href="../../../stage2_code/tests/test_hybrid_retrieval.py">test_hybrid_retrieval.py</a>
+        </p>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 先用 1 分钟看懂 3 个评测指标，再看 3 组真实对比实测报告</h2>
+
+        <h3>3.1 大白话 + 小例子讲清 <code>Recall@1</code>、<code>Recall@3</code>、<code>MRR</code> <span class="tier-pill pill-red">核心必会</span></h3>
+        <p style="margin-top:0;">假设一共跑 <strong>10 道测试题</strong>：</p>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>指标</th>
+              <th>大白话定义</th>
+              <th>10 道题小例子</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><code>Recall@1</code></strong></td>
+              <td>第 1 名命中率：正确答案刚好排在 <strong><code>#1</code></strong> 的占比</td>
+              <td>有 6 题排在 <code>#1</code> → <code>6 / 10 = 60.0%</code></td>
+            </tr>
+            <tr>
+              <td><strong><code>Recall@3</code></strong></td>
+              <td>前 3 名命中率：正确答案挤进 <strong>前 3 名</strong> 的占比（进 Top-3 就不漏召回）</td>
+              <td>10 题全部挤进前 3 名 → <code>10 / 10 = 100.0%</code></td>
+            </tr>
+            <tr>
+              <td><strong><code>MRR</code></strong><br><small>平均倒数排名</small></td>
+              <td>每题按名次给 <strong><code>1 / 名次</code></strong> 分（<code>#1→1.0</code>、<code>#2→0.5</code>、<code>#4→0.25</code>、未进榜→<code>0</code>），求平均</td>
+              <td>6 题排 <code>#1</code>（6.0）+ 4 题排 <code>#2</code>（2.0）→ <code>8.0 / 10 = 0.800</code>（满分 1.0）</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>3.2 真实在线实测：<code>text-embedding-3-small</code>（1536 维，24 条光伏切片 × 10 条查询）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>检索方案</th>
+              <th><code>Recall@1</code></th>
+              <th><code>Recall@3</code></th>
+              <th><code>MRR</code></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Pure Dense（<code>text-embedding-3-small</code>, 1536d）</td>
+              <td><code>60.0%</code></td>
+              <td><code>80.0%</code></td>
+              <td><code>0.723</code></td>
+            </tr>
+            <tr>
+              <td>Pure BM25（<code>jieba 0.42.1</code> + <code>rank-bm25 0.2.2</code>）</td>
+              <td><strong><code>70.0%</code></strong></td>
+              <td><code>80.0%</code></td>
+              <td><code>0.750</code></td>
+            </tr>
+            <tr>
+              <td><strong>Hybrid（Dense + BM25 + RRF <code>k=60</code>）</strong></td>
+              <td><code>60.0%</code></td>
+              <td><strong style="color:#059669;"><code>100.0%</code>（+20%）</strong></td>
+              <td><strong style="color:#059669;"><code>0.800</code></strong></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>QID</th>
+              <th>类型</th>
+              <th>期望切片</th>
+              <th>Dense</th>
+              <th>BM25</th>
+              <th>Hybrid</th>
+              <th>问题</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>Q01</code></td><td><code>exact_code</code></td><td><code>alm_304</code></td><td><span class="rank-badge">#7</span></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge">#2</span></td><td>报警码 ALM-304 怎么处理？</td></tr>
+            <tr><td><code>Q02</code></td><td><code>exact_code</code></td><td><code>sc_108</code></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td>松瓷 SC-108 故障原因是什么？</td></tr>
+            <tr><td><code>Q03</code></td><td><code>exact_code</code></td><td><code>wo_089</code></td><td><span class="rank-badge">#3</span></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td>查工单 WO-20261217-089 的内容</td></tr>
+            <tr><td><code>Q04</code></td><td><code>exact_code</code></td><td><code>jsg_1800_spec</code></td><td><span class="rank-badge">#2</span></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td>晶盛 JSG-1800 的装料量参数</td></tr>
+            <tr><td><code>Q05</code></td><td><code>exact_code</code></td><td><code>sc_112</code></td><td><span class="rank-badge">#4</span></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge">#2</span></td><td>松瓷 SC-112 是什么报警？</td></tr>
+            <tr><td><code>Q06</code></td><td><code>semantic</code></td><td><code>hotzone_cooldown</code></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td>停炉以后温度降到多少才能开盖进人检修？</td></tr>
+            <tr><td><code>Q07</code></td><td><code>semantic</code></td><td><code>dislocation_sop</code></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-miss">未命中</span></td><td><span class="rank-badge">#2</span></td><td>晶棒拉一半棱线突然没了怎么办？</td></tr>
+            <tr><td><code>Q08</code></td><td><code>semantic</code></td><td><code>crucible_life</code></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-miss">未命中</span></td><td><span class="rank-badge rank-top">#1</span></td><td>容器快用满规定次数了需要提前换吗？</td></tr>
+            <tr><td><code>Q09</code></td><td><code>hybrid</code></td><td><code>wo_089</code></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge rank-top">#1</span></td><td>B002 上周换坩埚的工单记录在哪？</td></tr>
+            <tr><td><code>Q10</code></td><td><code>hybrid</code></td><td><code>alm_412</code></td><td><span class="rank-badge rank-top">#1</span></td><td><span class="rank-badge">#2</span></td><td><span class="rank-badge">#2</span></td><td>ALM-412 电源三相不均怎么查？</td></tr>
+          </tbody>
+        </table>
+
+        <h3>3.3 离线可控实验 &amp; 21 页真实 <code>sms_api.pdf</code> 验证</h3>
+        <ul>
+          <li><strong>离线 <code>ConceptSemanticEmbedder</code></strong>：Pure Dense <code>R@1=40.0% / R@3=80.0% / MRR=0.587</code>；Pure BM25 <code>R@1=70.0% / R@3=80.0% / MRR=0.750</code>；Hybrid <code>R@1=50.0% / R@3=90.0% / MRR=0.710</code>。</li>
+          <li><strong>21 页真实 <code>sms_api_mineru_4_4_6.json</code>（<code>parents=48, children=69</code>）</strong>：查 <strong><code>"117 116"</code></strong> 时，Dense 仅排 <code>P6-P7</code> 第 <code>#2</code>（<code>0.053</code>），BM25 排 <code>#1</code>（<code>6.146</code>），<strong>Hybrid 稳居 <code>#1</code>（<code>0.0325</code>）</strong>；查 <strong><code>"117 IP地址认证错"</code></strong> 时三路均为 <code>#1</code>（Hybrid <code>0.0328</code>）。</li>
+        </ul>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 从真实数据里抓到的 3 个工程发现 &amp; 为什么明天（Day 18）要加精排</h2>
+        <ol>
+          <li><strong><code>Q10</code> 里 <code>alm_413</code> 为什么反超了 <code>alm_412</code>？</strong><code>jieba</code> 把“三相电流不平衡”切漏了“三相”，同时 <code>alm-412</code> 与 <code>电源</code> 在小语料里都是 <code>df=1</code>，长度归一化 <code>b=0.75</code> 反而奖赏了少 1 个 token 的 <code>alm_413</code>（<code>2.767</code> vs <code>2.722</code>）。</li>
+          <li><strong>不传 <code>dense_score_threshold=0.25</code> 会被 0 分噪声污染</strong>：离线 <code>Q07</code> 中无关工单 <code>wo_091</code> 拿了 Dense <code>0.0</code> 分排第 <code>#16</code>，却蹭到双路共振反超了 Dense <code>#1</code>（<code>0.981</code>）的正确答案！加门槛后立刻隔离。</li>
+          <li><strong>为什么 Hybrid 拿到 <code>Recall@3 = 100.0%</code> 却有 4 道题卡在 <code>#2</code>？</strong><code>RRF</code> 的天然边界是<strong>“高召回候选融合”</strong>（确保零漏召回），但它看不到原文逐字语义。<strong>明天（Day 18）</strong>我们就在 Hybrid 粗排后接入 <strong>精排模型（Rerank）</strong>，把“问题 + 原文”拼在一起逐字深读打分，专门把这些 <code>#2</code> 稳稳推回 <code>#1</code>！</li>
+        </ol>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./01_chinese_tokenizer_bm25_and_hybrid_architecture.html">← 上一篇：01 双路原理与 BM25</a>
+        <a class="footer-btn" href="../../index.html">返回学习中心首页 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const PRESETS = {
+        synergy: {
+          note: "观察要点：k=60 时，两路都排 #2 的 c_both 得分几乎是单路 #1 的两倍；试着把 k 调到 2 并拉高 w_bm25 到 3.0，观察排名何时翻转！",
+          items: [
+            { name: "c_both（双路稳健命中）", dense: 2, bm25: 2 },
+            { name: "c_dense1（仅向量路第1）", dense: 1, bm25: null },
+            { name: "c_bm25_1（仅关键词第1）", dense: null, bm25: 1 },
+            { name: "c_tail（双路靠后）", dense: 8, bm25: 6 }
+          ]
+        },
+        q01: {
+          note: "真实实测 Q01（“报警码 ALM-304 怎么处理？”）：alm_304 在 Dense 只排 #7，但在 BM25 排 #1；试着稍微拉高 w_bm25 看看何时升回 #1！",
+          items: [
+            { name: "alm_304（正确答案 · 真空泄漏）", dense: 7, bm25: 1 },
+            { name: "alm_305（干扰项 · 泵油位低）", dense: 1, bm25: 3 },
+            { name: "alm_306（干扰项 · 节流阀）", dense: 2, bm25: 2 },
+            { name: "alm_501（干扰项 · 编码器）", dense: 3, bm25: 5 }
+          ]
+        },
+        q07: {
+          note: "真实实测 Q07（“晶棒拉一半棱线突然没了怎么办？”）：BM25 对口语同义表达完全漏检，靠 Dense #1 兜底；若 w_bm25 过高且 BM25 误命中其它词，#1 就会被挤掉。",
+          items: [
+            { name: "dislocation_sop（正确答案 · 断线SOP）", dense: 1, bm25: null },
+            { name: "wo_091（仅含“晶棒”字面干扰）", dense: null, bm25: 1 },
+            { name: "alm_501（提拉电机丢脉冲）", dense: 2, bm25: null }
+          ]
+        }
+      };
+
+      const presetEl = document.getElementById("rrf-preset");
+      const kEl = document.getElementById("rrf-k");
+      const wdEl = document.getElementById("rrf-wd");
+      const wbEl = document.getElementById("rrf-wb");
+      const kVal = document.getElementById("rrf-k-val");
+      const wdVal = document.getElementById("rrf-wd-val");
+      const wbVal = document.getElementById("rrf-wb-val");
+      const tbody = document.getElementById("rrf-tbody");
+      const tip = document.getElementById("rrf-tip");
+      if (!presetEl || !kEl || !wdEl || !wbEl || !tbody) return;
+
+      function fmtBadge(rank) {
+        if (rank === null) return '<span class="rank-badge rank-miss">未命中</span>';
+        const cls = rank === 1 ? "rank-badge rank-top" : "rank-badge";
+        return '<span class="' + cls + '">#' + rank + "</span>";
+      }
+
+      function render() {
+        const preset = PRESETS[presetEl.value] || PRESETS.synergy;
+        const k = Number(kEl.value);
+        const wd = Number(wdEl.value);
+        const wb = Number(wbEl.value);
+        kVal.textContent = String(k);
+        wdVal.textContent = wd.toFixed(1);
+        wbVal.textContent = wb.toFixed(1);
+
+        const rows = preset.items.map((it) => {
+          const cd = it.dense !== null ? wd / (k + it.dense) : 0;
+          const cb = it.bm25 !== null ? wb / (k + it.bm25) : 0;
+          const score = cd + cb;
+          const matched = (it.dense !== null ? 1 : 0) + (it.bm25 !== null ? 1 : 0);
+          const minRank = Math.min(it.dense ?? 9999, it.bm25 ?? 9999);
+          const parts = [];
+          if (it.dense !== null) parts.push(wd.toFixed(1) + "/(" + k + "+" + it.dense + ")");
+          if (it.bm25 !== null) parts.push(wb.toFixed(1) + "/(" + k + "+" + it.bm25 + ")");
+          return { name: it.name, dense: it.dense, bm25: it.bm25, score, matched, minRank, formula: parts.join(" + ") };
+        });
+
+        rows.sort((a, b) => {
+          if (Math.abs(b.score - a.score) > 1e-12) return b.score - a.score;
+          if (b.matched !== a.matched) return b.matched - a.matched;
+          if (a.minRank !== b.minRank) return a.minRank - b.minRank;
+          return a.name.localeCompare(b.name);
+        });
+
+        const maxScore = Math.max(...rows.map((r) => r.score), 1e-9);
+        tbody.innerHTML = rows
+          .map((r, idx) => {
+            const pct = Math.min(100, (r.score / maxScore) * 100).toFixed(1);
+            return (
+              "<tr>" +
+              "<td><strong>#" + (idx + 1) + "</strong></td>" +
+              "<td>" + r.name + "</td>" +
+              "<td>" + fmtBadge(r.dense) + "</td>" +
+              "<td>" + fmtBadge(r.bm25) + "</td>" +
+              '<td><code style="font-size:0.82rem;">' + r.formula + "</code></td>" +
+              "<td><strong><code>" + r.score.toFixed(5) + "</code></strong></td>" +
+              '<td><div class="rrf-bar-bg"><div class="rrf-bar-fill" style="width:' + pct + '%;"></div></div></td>' +
+              "</tr>"
+            );
+          })
+          .join("");
+        tip.textContent = preset.note;
+      }
+
+      [presetEl, kEl, wdEl, wbEl].forEach((el) => el.addEventListener("input", render));
+      render();
+    })();
+  </script>
+</body>
+</html>

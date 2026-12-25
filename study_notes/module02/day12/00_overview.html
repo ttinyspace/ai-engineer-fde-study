@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 12 导学｜模块二冲刺清零地图：怎么把 8 天零件串成上线级底座？</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill active" href="./00_overview.html">00 导学</a>
+        <a class="nav-pill" href="./01_backlog_zero_and_locust_tuning.html">01 清零与压测调优</a>
+        <a class="nav-pill" href="./02_module2_architecture_atlas.html">02 模块二全景图</a>
+        <a class="nav-pill" href="./03_module2_interview_flashcards.html">03 面试题卡库</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块二 · Day 12 缓冲总收官与前置分级</span>
+        </div>
+        <h1>模块二冲刺清零地图：怎么把 8 天零件串成上线级底座？</h1>
+        <p class="hero-lead">
+          过去八天我们一口气造好了异步事件循环、流式输出、失败降级、强约束格式、原生工具调用、提示词缓存、大小模型路由、Token 限流、语义缓存和断网续播长任务。今天是模块二收官日，我们不贪多、不做盲目堆砌，而是集中清零剩余 30 分实战项、用真实阶梯并发压测找出系统拐点并调优，再把零散零件串成一张能直接上面试白板的架构全景图。
+        </p>
+        <div class="meta-row">
+          <span>⏱️ 预计学时：<strong>6 小时</strong>（补齐代码 + 压测调优 + 面试通关）</span>
+          <span>🗂️ 主线工程：<code>stage2_code/src/solar_cz_ai/</code></span>
+          <span>🎯 本日目标：<strong>100 分</strong>（目标 1 清零调优 60 分 + 目标 2 全景图与面试题卡 40 分）</span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 为什么必须留一天专门“清零、压测找拐点、串全景”？</h2>
+        <div class="callout info">
+          <div class="callout-title">🔗 三步看懂今天内容的来龙去脉</div>
+          <ol style="margin:6px 0 0;padding-left:20px;">
+            <li><strong>前面解决了什么</strong>：Day 3 ～ Day 11 我们已经打通了模块二的核心底座（前 4 项共 70 分已验收过关，剩余 Day 8 提示词缓存与 Day 9～11 网关长任务 30 分正在收口）。</li>
+            <li><strong>紧接着暴露了什么痛点</strong>：只顾着一天做一个模块，很容易留下三个上线与求职隐患——<strong>① 零件各跑各的</strong>，不知道单发并发和“并发爬坡到多少开始崩”的真实拐点；<strong>② 没统一穿成一条主链路</strong>，一旦被问“一笔请求进来先限流还是先查缓存、多进程部署会有什么坑”，脑子容易卡壳；<strong>③ 下周马上切入模块三 RAG（检索增强生成，先把企业文档查出来喂给大模型再回答）</strong>，如果今天不把模块二的实战代码和面试话术彻底封箱，后面的知识点只会越压越乱。</li>
+            <li><strong>今天解决这三件事</strong>：先用清零仪表盘盘点剩余 30 分实战；再用多角色阶梯压测找出并发瓶颈并调优；最后把整个模块二串成一张可推演的全景架构图与 12 道企业真题题卡库。</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 模块二 100 分毕业清零诊断仪表盘</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          模块二占总大纲 <strong>18%</strong> 的核心权重。下面前 4 项（70 分）你已经实战通关，试着勾选右侧尚未收口的 4 个细项，实时查看分数推进、总进度跃迁与剩余工时预估：
+        </p>
+
+        <div class="lab-box" id="backlog-lab">
+          <div class="lab-header">
+            <span class="lab-title">🎯 模块二打卡清零进度模拟台</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tier-pill pill-blue" id="bl-mod-badge">模块二：70 / 100 分</span>
+              <button class="btn btn-success" id="bl-check-all" type="button">✅ 一键模拟全部通关</button>
+              <button class="btn" id="bl-reset" type="button">↺ 恢复当前真实进度</button>
+            </div>
+          </div>
+          <div class="lab-stage">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-bottom:16px;">
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.9rem;margin-bottom:6px;">
+                  <span>模块二毕业进度</span>
+                  <strong id="bl-mod-pct">70 / 100 分</strong>
+                </div>
+                <div class="meter-track"><div class="meter-fill" id="bl-mod-bar" style="width:70%;"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.9rem;margin-bottom:6px;">
+                  <span>82 天总大纲折算进度</span>
+                  <strong id="bl-total-pct">18.60 / 100</strong>
+                </div>
+                <div class="meter-track"><div class="meter-fill" id="bl-total-bar" style="width:18.6%;"></div></div>
+              </div>
+            </div>
+
+            <div class="compare-grid" style="margin-top:0;">
+              <div class="compare-box good">
+                <div class="compare-title">✅ 已通关并解锁（70 分）</div>
+                <ul style="font-size:0.92rem;">
+                  <li><input type="checkbox" checked disabled /> <strong>【15 分】</strong> Day 3：异步防阻塞压测 + <code>uv</code> + Pydantic v2 配置</li>
+                  <li><input type="checkbox" checked disabled /> <strong>【20 分】</strong> Day 4/5：SSE 流式输出 + 指数退避重试与主备降级</li>
+                  <li><input type="checkbox" checked disabled /> <strong>【15 分】</strong> Day 5：Pydantic <code>strict</code> 强约束结构化输出</li>
+                  <li><input type="checkbox" checked disabled /> <strong>【20 分】</strong> Day 7：纯手写多步并发 Function Calling 闭环</li>
+                </ul>
+              </div>
+
+              <div class="compare-box" style="background:var(--amber-soft);border-color:var(--amber-border);">
+                <div class="compare-title">🔥 今日冲刺待清零（剩余 30 分）</div>
+                <div style="display:flex;flex-direction:column;gap:8px;font-size:0.92rem;">
+                  <label style="cursor:pointer;">
+                    <input type="checkbox" class="bl-item" data-pts="10" data-hours="1.0" />
+                    <strong>【10 分】</strong> Day 8：分层 System Prompt + XML 隔离 + 前缀缓存实测
+                  </label>
+                  <label style="cursor:pointer;">
+                    <input type="checkbox" class="bl-item" data-pts="7" data-hours="1.0" />
+                    <strong>【7 分】</strong> Day 9：大小模型路由 + Redis 租户 Token 级滑动限流
+                  </label>
+                  <label style="cursor:pointer;">
+                    <input type="checkbox" class="bl-item" data-pts="7" data-hours="1.0" />
+                    <strong>【7 分】</strong> Day 10：多租户 Redis 语义缓存 + 炉号硬实体防串台
+                  </label>
+                  <label style="cursor:pointer;">
+                    <input type="checkbox" class="bl-item" data-pts="6" data-hours="1.0" />
+                    <strong>【6 分】</strong> Day 11：202 异步长任务 + Redis Streams 断网续播 + 混合压测
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="lab-inspector" id="bl-status">
+              📋 当前状态：模块二还差 <strong>30 分</strong>（4 个实操子项，预计补齐需约 <strong>4.0 小时</strong>）。完成后模块二满分 100/100 毕业，总大纲进度将从 18.60% 直接跃升至 <strong>24.00%</strong>！
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 今日三篇学习地图（按顺序推进，目标全拿满）</h2>
+        <div class="card-grid">
+          <a class="nav-card" href="./01_backlog_zero_and_locust_tuning.html">
+            <span class="tier-pill pill-red">目标 1 · 60 分</span>
+            <h3>01｜清零剩余项 + 多角色剧本压测与调优</h3>
+            <p>把剩余 30 分实战收尾，编写模拟车间多角色真实节奏的阶梯压测剧本，找到系统并发拐点并按四象限精准调优。</p>
+          </a>
+          <a class="nav-card" href="./02_module2_architecture_atlas.html">
+            <span class="tier-pill pill-amber">目标 2 前半 · 20 分</span>
+            <h3>02｜模块二全景图：一笔请求穿网关的 8 道防线</h3>
+            <p>看清入口防刷、语义缓存、TPM 限流、路由、Prompt、工具、重试与账本如何按正确先后顺序串联，并亲手推演 5 种线上故障。</p>
+          </a>
+          <a class="nav-card" href="./03_module2_interview_flashcards.html">
+            <span class="tier-pill pill-blue">目标 2 后半 · 20 分</span>
+            <h3>03｜12 道企业真题连环追问与错题防复发训练场</h3>
+            <p>用“结论 → 因果 → 落地 → 量化取舍”四步法吃透模块二全部高频考点，结合历史错题警报与简历表达模板一次封箱。</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 开学前先把工具按“轻重缓急”分个类</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          今天既要写压测，又要整理全模块架构与面试表达，提前把精力花在刀刃上：
+        </p>
+
+        <div class="tier-card tier-must">
+          <div class="tier-head">
+            <strong>1. 为什么不能只测“一次性齐发 60 个请求”，而要“阶梯爬坡找性能拐点”？</strong>
+            <span class="tier-pill pill-red">🔴 核心必懂 · 面试问压测必考，花 60% 精力吃透</span>
+          </div>
+          <p style="margin:6px 0;">
+            昨天 Day 11 用 <code>asyncio.gather</code> 一次性齐发 60 个请求，就像<strong>过年同时点燃一挂鞭炮</strong>——只能告诉你“瞬间挨那一下炸没炸”。可车间交接班时，人数是在 5 分钟内从 10 人慢慢涨到 50、100、200 人，而且每个人问完还会停下来看几秒屏幕再发下一句。只有通过<strong>阶梯式加压</strong>，才能画出“并发多少人之前响应稳如直线、超过多少人后延迟突然抬头起飞”的那条<strong>性能拐点曲线</strong>。
+          </p>
+          <div class="svg-wrap" style="margin:10px 0;">
+            <svg viewBox="0 0 780 210" xmlns="http://www.w3.org/2000/svg">
+              <rect x="8" y="8" width="368" height="192" rx="12" fill="rgba(220,38,38,0.06)" stroke="#fca5a5" stroke-width="1.5"/>
+              <text x="24" y="34" font-size="14" font-weight="700" fill="#dc2626">❌ 一次性齐发 60 个请求（放鞭炮式盲测）</text>
+              <line x1="36" y1="145" x2="345" y2="145" stroke="#94a3b8" stroke-width="1.5"/>
+              <line x1="36" y1="55" x2="36" y2="145" stroke="#94a3b8" stroke-width="1.5"/>
+              <rect x="115" y="68" width="22" height="77" fill="#ef4444" rx="3"/>
+              <text x="126" y="62" text-anchor="middle" font-size="11" font-weight="700" fill="#dc2626">瞬间 60 并发</text>
+              <text x="24" y="170" font-size="12" fill="#475569">• 只知 60 并发过没过，不知 85 还是 140 会崩</text>
+              <text x="24" y="189" font-size="12" fill="#475569">• 没有用户读屏停顿，测不出真实长连接堆积</text>
+
+              <rect x="396" y="8" width="376" height="192" rx="12" fill="rgba(5,150,105,0.06)" stroke="#6ee7b7" stroke-width="1.5"/>
+              <text x="412" y="34" font-size="14" font-weight="700" fill="#059669">✅ 阶梯加压找拐点（看清系统承压上限）</text>
+              <line x1="428" y1="145" x2="742" y2="145" stroke="#94a3b8" stroke-width="1.5"/>
+              <line x1="428" y1="55" x2="428" y2="145" stroke="#94a3b8" stroke-width="1.5"/>
+              <polyline points="434,132 505,130 575,124 635,108 690,62 732,48" fill="none" stroke="#059669" stroke-width="3"/>
+              <circle cx="635" cy="108" r="6" fill="#dc2626"/>
+              <text x="635" y="128" text-anchor="middle" font-size="11" font-weight="700" fill="#dc2626">拐点 (~120并发)</text>
+              <text x="412" y="170" font-size="12" fill="#475569">• 拐点前：延迟平稳；过拐点：排队指数飙升</text>
+              <text x="412" y="189" font-size="12" fill="#475569">• 调优的目标就是把红点尽量往右推高！</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="tier-card tier-pitfall">
+          <div class="tier-head">
+            <strong>2. 两条必须死记的压测与复盘避坑红线</strong>
+            <span class="tier-pill pill-amber">🟡 避坑红线 · 记住规矩，防烧钱也防空谈</span>
+          </div>
+          <ul style="margin:6px 0 0;padding-left:20px;">
+            <li><strong>绝不拿付费真实大模型密钥直接猛跑高并发压测</strong>：压测是为了压出你自己 FastAPI、Redis、连接池和事件循环的极限，先用可控延迟的 Mock 上游（如固定 400ms 返回流式数据）找到网关拐点，再开 5～10 并发小流量跑真模型验端到端。</li>
+            <li><strong>架构图和面试话术严禁脱离项目干背名词</strong>：每个组件都必须说清“在 <code>Solar-CZ AI Hub</code> 里对应哪个文件、遇到什么故障时起作用、不加它会出什么线上事故”。</li>
+          </ul>
+        </div>
+
+        <details class="tier-lookup">
+          <summary>🟢 即用即查 1：Locust 压测工具安装与无头（命令行）启动模板（别背命令，用时来复制）</summary>
+          <div class="tier-lookup-body">
+            <div class="code-wrap">
+              <div class="code-head"><span>PowerShell / uv 安装与启动命令</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="bash"># 1. 将 locust 安装到开发依赖组（不污染生产镜像体积）
+uv add --group dev locust
+
+# 2. 方式一：打开浏览器可视化控制台（默认 http://127.0.0.1:8089）
+uv run locust -f src/solar_cz_ai/scripts/locustfile.py --host http://127.0.0.1:8000
+
+# 3. 方式二：无头模式直接跑完出报告（从 0 起步，每秒新增 2 人爬坡到 60 并发，持续运行 2 分钟）
+uv run locust -f src/solar_cz_ai/scripts/locustfile.py --host http://127.0.0.1:8000 --headless -u 60 -r 2 -t 2m</code></pre>
+            </div>
+          </div>
+        </details>
+
+        <details class="tier-lookup">
+          <summary>🟢 即用即查 2：模块二代码风格与自动化测试全绿一键验收命令</summary>
+          <div class="tier-lookup-body">
+            <div class="code-wrap">
+              <div class="code-head"><span>stage2_code 仓库门禁命令</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="bash"># 在 stage2_code 目录下依次执行，要求全部 0 报错通过
+uv run ruff check .
+uv run pytest -v
+uv run python -m solar_cz_ai.scripts.bench_module2_e2e</code></pre>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="../../index.html">← 返回学习中心</a>
+        <a class="footer-btn" href="./01_backlog_zero_and_locust_tuning.html">进入 01：清零剩余项与阶梯压测调优 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const items = Array.from(document.querySelectorAll(".bl-item"));
+      const checkAllBtn = document.getElementById("bl-check-all");
+      const resetBtn = document.getElementById("bl-reset");
+      const modBadge = document.getElementById("bl-mod-badge");
+      const modPct = document.getElementById("bl-mod-pct");
+      const modBar = document.getElementById("bl-mod-bar");
+      const totalPct = document.getElementById("bl-total-pct");
+      const totalBar = document.getElementById("bl-total-bar");
+      const statusEl = document.getElementById("bl-status");
+
+      function render() {
+        let addedPts = 0;
+        let remainPts = 0;
+        let remainHours = 0;
+        let remainCount = 0;
+        items.forEach((chk) => {
+          const pts = parseFloat(chk.getAttribute("data-pts") || "0");
+          const hrs = parseFloat(chk.getAttribute("data-hours") || "0");
+          if (chk.checked) {
+            addedPts += pts;
+          } else {
+            remainPts += pts;
+            remainHours += hrs;
+            remainCount += 1;
+          }
+        });
+
+        const modScore = Math.min(100, 70 + addedPts);
+        // 总分 = 模块一(6.00) + 模块二(modScore * 0.18)
+        const totalScore = 6.0 + modScore * 0.18;
+
+        modBadge.textContent = "模块二：" + modScore + " / 100 分";
+        modPct.textContent = modScore + " / 100 分";
+        modBar.style.width = modScore + "%";
+        totalPct.textContent = totalScore.toFixed(2) + " / 100";
+        totalBar.style.width = totalScore.toFixed(2) + "%";
+
+        if (remainCount === 0) {
+          modBadge.className = "tier-pill pill-green";
+          statusEl.innerHTML =
+            "🎉 <strong>模块二 100 / 100 满分通关！</strong> 82 天大纲总进度已稳稳站上 <strong>24.00 / 100</strong>，下周模块三 RAG 实战无任何历史拖欠！";
+        } else {
+          modBadge.className = "tier-pill pill-blue";
+          statusEl.innerHTML =
+            "📋 当前状态：模块二还差 <strong>" +
+            remainPts +
+            " 分</strong>（" +
+            remainCount +
+            " 个实操子项，预计补齐需约 <strong>" +
+            remainHours.toFixed(1) +
+            " 小时</strong>）。全部打勾清零后总大纲进度将跃升至 <strong>24.00%</strong>！";
+        }
+      }
+
+      items.forEach((chk) => chk.addEventListener("change", render));
+      checkAllBtn.addEventListener("click", () => {
+        items.forEach((chk) => {
+          chk.checked = true;
+        });
+        render();
+      });
+      resetBtn.addEventListener("click", () => {
+        items.forEach((chk) => {
+          chk.checked = false;
+        });
+        render();
+      });
+      render();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Solar-CZ AI Hub｜交互式学习中心</title>
+  <link rel="stylesheet" href="./_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="./index.html">⚡ Solar-CZ AI 工程互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill active" href="./index.html">学习中心</a>
+        <a class="nav-pill" href="./module02/day11/00_overview.html">Day 11 异步长任务</a>
+        <a class="nav-pill" href="./module02/day12/00_overview.html">Day 12 模块二总收官</a>
+        <a class="nav-pill" href="./module03/day14/01_pdf_etl_tools_and_hardware.html">Day 14 复杂文档解析</a>
+        <a class="nav-pill" href="./module03/day15/01_chunking_strategies_and_metadata.html">Day 15 结构与父子切分</a>
+        <a class="nav-pill" href="./module03/day16/01_qdrant_deployment_and_vector_storage.html">Day 16 向量入库与原生 RAG</a>
+        <a class="nav-pill" href="./module03/day17/01_chinese_tokenizer_bm25_and_hybrid_architecture.html">Day 17 混合检索与 RRF</a>
+        <a class="nav-pill" href="./module03/day18/01_query_rewrite_and_multi_query.html">Day 18 改写与精排</a>
+        <a class="nav-pill" href="./module03/day21/01_enterprise_schema_and_schema_linking.html">Day 21 Text-to-SQL</a>
+        <a class="nav-pill" href="./module03/day22/01_sql_ast_guard_and_row_level_security.html">Day 22 SQL安全与自修复</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell no-toc">
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">🎯 100% 离线互动教材 · 宽屏护眼版</span>
+        </div>
+        <h1>Solar-CZ AI Hub｜AI 应用工程师实战学习中心</h1>
+        <p class="hero-lead">
+          自 Day 11 起全面升级为「交互式离线网页教材」：先大白话讲清业务痛点与全局流程，再顺着流程自然引出新知识点；搭配动态流程图、可玩沙盒、IDE 级无斜体代码步进器与收官生产选型，双击本地文件即可零依赖畅学。
+        </p>
+        <div class="meta-row">
+          <span>✅ <strong>模块一</strong>：100 / 100（已毕业）</span>
+          <span>🔥 <strong>模块二</strong>：70 / 100（Day 12 总收官与清零讲义已上线）</span>
+          <span>🚀 <strong>模块三</strong>：Day 14 文档解析 + Day 15 切分 + Day 16 原生 RAG + Day 17 混合检索 + Day 18 Query 改写与 Rerank 精排（阶段二代码与实测已回填）双轨教材已上线！</span>
+          <span>🗂️ <strong>主线工程</strong>：<code>stage2_code/src/solar_cz_ai/</code></span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">★</span> 今日最新上线：模块三 · Day 22（SQL 安全拦截、行级权限注入与报错自修复 · 阶段一纯教学）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          承接 Day 21 的 Solar-CZ 16 表与候选 SQL 生成链路，补齐执行前最后 3 道生死门：语法树只读强拦截、作用域/内联子查询行级数据权限自动注入 + <code>LIMIT</code> 熔断、数据库内核只读与超时兜底，以及有界 <code>max_retries = 2</code> 报错自修复闭环与 4 大方案选型实账（阶段二代码待学完后一键复制触发生成）：
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-blue">01 · 安全拦截与行级权限</span>
+            <h3>大模型写的 SQL 敢直接跑吗？语法树安全拦截、行级权限自动注入与只读防线全拆解</h3>
+            <p style="margin-bottom:14px;">6 道 AST 白名单防线 + <code>OR</code> 优先级与内联过滤子查询 + <code>LIMIT</code> 熔断 + 本机 SQLite 3.49.1 <code>query_only / set_authorizer / set_progress_handler</code> 实跑核验</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day22/01_sql_ast_guard_and_row_level_security.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day22/01_sql_ast_guard_and_row_level_security.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-red">02 · 自修复闭环与方案选型</span>
+            <h3>SQL 跑报错了怎么办？报错自修复闭环、主流安全方案选型与生产防护实账</h3>
+            <p style="margin-bottom:14px;">错误分诊矩阵 + 4 条生产安全红线 + <code>sqlglot / sqlparse / sqloxide / Postgres RLS</code> 协议与版本对比及算力延迟实账</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day22/02_sql_self_healing_and_production_selection.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day22/02_sql_self_healing_and_production_selection.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 模块三 · Day 21（Text-to-SQL 企业查数 · 阶段一纯教学）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          跳过 Day 20 周休整日直接切入结构化查数主线！基于 Solar-CZ 16 表光伏业务库，拆透百表大库精准选表、桥接补表、实体值对齐、脱敏骨架黄金例题检索、统一口径字典、<code>EX / EM</code> 评测指标与 4 大选型及显卡算力实账（阶段二代码待学完后一键复制触发生成）：
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-blue">01 · 业务库建模与精准选表</span>
+            <h3>百表大库怎么让大模型“不瞎编表名”？企业业务库建模与精准选表全拆解</h3>
+            <p style="margin-bottom:14px;">16 表光伏工厂脏坑设计 + <code>M-Schema</code> 精简卡片 + 混合选表 + 外键桥接补全 + 实体值对齐（含本机 SQLite / Qdrant 实跑片段）</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day21/01_enterprise_schema_and_schema_linking.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day21/01_enterprise_schema_and_schema_linking.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-red">02 · 黄金例题库与选型实账</span>
+            <h3>表找对了，为什么 SQL 还是算错数？黄金例题库、业务口径与企业级选型实账</h3>
+            <p style="margin-bottom:14px;">脱敏骨架例题检索（DAIL-SQL）+ 口径字典 + <code>EX / EM</code> 手算 + 4 大方案协议对比与 RTX 4090 / 5090 / L40S 算力账本</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day21/02_few_shot_sql_and_architecture_selection.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day21/02_few_shot_sql_and_architecture_selection.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">★</span> 专题补课 · Day 19 伴读（零基础图解：图索引、HNSW、Payload Index 与 Filterable HNSW）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          专为“没接触过图索引、搞混 HTTP Payload 与向量库 Payload”准备的循序渐进补课讲义（<code>qdrant-client 1.20.1</code> 参数已核验，零公式轰炸，附面试 3 分钟通关话术与交互图解）：
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-green">专题补课 · 【了解级】面试能讲清</span>
+            <h3>零基础彻底听懂：图索引、HNSW、Payload 索引与 Filterable HNSW</h3>
+            <p style="margin-bottom:14px;">高铁→地铁→小巷三层跳步图解 + 普通 HNSW 图断裂 vs <code>payload_m</code> 补线对比图 + 2 道自测与 4 道面试追问</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day19/00_supplement_hnsw_and_payload_index.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day19/00_supplement_hnsw_and_payload_index.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 今日最新上线：模块三 · Day 18（Query 改写 + Rerank 精排与漏斗评估 · 阶段二已回填）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          承接 Day 17 的混合粗排（<code>Recall@1=60.0% / MRR=0.800</code>），已完成 <code>query_rewriter.py</code>、<code>reranker.py</code>、<code>native_rag.py</code> 扩展与评测脚本实跑回填（<code>pytest 57/57</code> · <code>ruff 0</code>）：真实 3 家精排模型均将 <code>Recall@1</code> 拉至 <strong>100.0%</strong>、<code>MRR</code> 升至 <strong>1.000</strong>！
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-blue">01 · 查询前端改写与多路拆解</span>
+            <h3>用户只问“它换完要保压多久”怎么搜？提问改写、多角度拆解与多路召回全拆解</h3>
+            <p style="margin-bottom:14px;">多轮指代消解防污染 + 短路门控 + 多意图配额保留 + <code>deepseek-v4.1-flash-1017</code> 实跑回执与源码</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day18/01_query_rewrite_and_multi_query.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day18/01_query_rewrite_and_multi_query.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-red">02 · 精排原理、选型与硬件实账</span>
+            <h3>为什么粗排 Top-30 还要加一道精排？双塔 vs 交叉编码、Rerank 选型与评测指标</h3>
+            <p style="margin-bottom:14px;">两阶段漏斗图 + Sigmoid / NDCG@3 精确验算台 + 3 家真实 Rerank 对比实测与已核验源码</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day18/02_cross_encoder_rerank_and_funnel_eval.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day18/02_cross_encoder_rerank_and_funnel_eval.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 模块三 · Day 17（中文分词 + BM25 + 手写 RRF 混合检索）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          承接 Day 16 的双轨存储与原生 RAG，补齐工业编号保护中文分词、<code>BM25Okapi</code> 稀疏检索、手写 RRF 与 Qdrant 原生双向量对照，并完成真实 <code>text-embedding-3-small</code>（1536d）召回对比（<code>Recall@3</code> 提升至 <strong>100.0%</strong>，<code>MRR</code> 升至 <strong>0.800</strong>）：
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-blue">01 · 中文分词、BM25 与混合架构</span>
+            <h3>纯向量搜不到 ALM-304 怎么办？中文分词、BM25 稀疏检索与企业混合检索架构</h3>
+            <p style="margin-bottom:14px;">双路并行分支流程图 + <code>jieba</code> 裸切避坑 + <code>BM25Okapi</code> 小语料陷阱 + 4 大方案与协议合规对比</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day17/01_chinese_tokenizer_bm25_and_hybrid_architecture.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day17/01_chinese_tokenizer_bm25_and_hybrid_architecture.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-red">02 · 【手写级】RRF 融合与对比实测</span>
+            <h3>倒数排名融合（RRF）、双路混合检索闭环与专有名词召回对比实测</h3>
+            <p style="margin-bottom:14px;">RRF 精确数学交互验算台 + 完整已核验源码 + 真实 <code>text-embedding-3-small</code> 与 21 页样本实测报告</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day17/02_handwritten_rrf_and_hybrid_benchmark.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day17/02_handwritten_rrf_and_hybrid_benchmark.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 模块三 · Day 16（Qdrant 向量入库 + 原生 RAG 带引用溯源闭环）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          承接 Day 15 的 <code>ChunkingResult</code>，落地 <code>qdrant-client 1.20.1</code> + SQLite 双轨存储、异步批量 Embedding 幂等增量入库与带 <code>[来源: 文件名#P页码]</code> 溯源的原生 RAG 闭环：
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-blue">01 · Qdrant 部署、HNSW 与双轨存储</span>
+            <h3>切好的父子块存哪儿才能“毫秒搜到”？Qdrant 部署、HNSW 原理与双轨存储设计</h3>
+            <p style="margin-bottom:14px;">双轨增量入库分支图 + <code>qdrant-client 1.20.1</code> 实测避坑 + 4 大向量库与协议对比 + 精确内存估算器</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day16/01_qdrant_deployment_and_vector_storage.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day16/01_qdrant_deployment_and_vector_storage.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-red">02 · 【手写级】异步入库与原生 RAG</span>
+            <h3>异步批量向量化、增量入库与带引用溯源的原生 RAG 完整闭环</h3>
+            <p style="margin-bottom:14px;">分批限流与 <code>index</code> 重排 + 先算新向量再删旧点 + 父块保序去重回表 + 21 页样本实跑与 35 项全绿单测</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day16/02_async_embedding_and_native_rag_pipeline.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day16/02_async_embedding_and_native_rag_pipeline.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 模块三 · Day 15（手写结构感知 + 父子切分 · MD + 瘦身 HTML 双轨）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          承接 Day 14 的 MinerU 4.x <code>LoadedDocument</code>，零框架手写兼容 PDF 坐标与原生 Markdown 的两级父子切分器（含实时切块可视化对比台）：
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-blue">01 · 切分铁律、硬件实账与 RBAC 契约</span>
+            <h3>Chunk Size / Overlap 铁律、父子架构与企业级元数据契约</h3>
+            <p style="margin-bottom:14px;">4 方案与协议合规对比 + bge-m3 / Qwen3-Embedding 窗口显存实账 + 真实 SOP 实时切块可视化台 + <code>rag_chunk.py</code></p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day15/01_chunking_strategies_and_metadata.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day15/01_chunking_strategies_and_metadata.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-red">02 · 【手写级】结构感知父子切分器</span>
+            <h3>零框架手写 Markdown 状态机 + 父子切分器（兼容 MinerU 4.x）</h3>
+            <p style="margin-bottom:14px;">代码块 <code>#</code> 护栏 + 递归防死循环与 Overlap 窗口 + HTML/MD 超长表复刻表头 + 跨页坐标保真 + 5 项单测</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day15/02_handwritten_parent_child_chunker.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day15/02_handwritten_parent_child_chunker.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 模块三 · Day 14（MinerU 主线 · MD + 瘦身 HTML 双轨试用版）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          按新版就业导向铁律重做（零造假轮子、零假沙盒）：两篇高密度核心讲义均提供 <strong>HTML 阅读版</strong> 与 <strong>Markdown 笔记版</strong>，对比两天后由你决定最终留存形态。
+        </p>
+        <div class="card-grid">
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-blue">01 · 工具实操与硬件实账</span>
+            <h3>从传统抽字翻车到 MinerU 4.x 安装、WebUI 实测与产物拆解</h3>
+            <p style="margin-bottom:14px;">6 行 <code>pypdf</code> 反差引入 + MinerU / Docling / 商用 API 对比与协议风险 + RTX 4090 硬件实账 + <code>conda/uv</code> 安装与 <code>mineru-kit webui</code> 实操</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day14/01_pdf_etl_tools_and_hardware.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day14/01_pdf_etl_tools_and_hardware.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+          <div class="nav-card" style="cursor:default;">
+            <span class="tier-pill pill-red">02 · 语料收口与下游衔接</span>
+            <h3>MinerU 4.x 产物已经这么规范了，下游切分前到底还要收口哪 3 件事？</h3>
+            <p style="margin-bottom:14px;">肯定 4.x <code>pages -&gt; blocks</code> 优势 + 讲透 <code>.md</code> 缺页码坐标、跳过 <code>header/footer</code>、跨页章节栈 <code>section_path</code> 与 <code>mineru_loader.py</code></p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <a class="btn btn-primary" href="./module03/day14/02_mineru_output_consumer_and_eval.html">🌐 打开 HTML 版</a>
+              <a class="btn" href="./module03/day14/02_mineru_output_consumer_and_eval.md">📝 打开 Markdown 版</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 模块二 · Day 12（缓冲清零与总收官 · 交互式网页版）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          主题：<strong>补齐模块二剩余 30 分实战项 + 多角色阶梯压测找并发拐点 + 8 道防线全景图 + 12 道企业真题题卡库</strong>
+        </p>
+        <div class="card-grid">
+          <a class="nav-card" href="./module02/day12/00_overview.html">
+            <span class="tier-pill pill-blue">导学 + 清零盘点</span>
+            <h3>00｜模块二冲刺清零地图：把 8 天零件串成上线级底座</h3>
+            <p>模块二 100 分清零诊断仪表盘 + 阶梯找拐点核心直觉 + 三档前置分级与速查命令</p>
+          </a>
+          <a class="nav-card" href="./module02/day12/01_backlog_zero_and_locust_tuning.html">
+            <span class="tier-pill pill-red">目标 1 · 60 分</span>
+            <h3>01｜清零剩余项 + 多角色剧本压测与调优</h3>
+            <p>Locust 多角色权重与 SSE 首字打点 + 实时拐点曲线模拟器 + 剩余 30 分代码清零清单</p>
+          </a>
+          <a class="nav-card" href="./module02/day12/02_module2_architecture_atlas.html">
+            <span class="tier-pill pill-amber">目标 2 前半 · 20 分</span>
+            <h3>02｜模块二全景图：一笔请求穿网关的 8 道防线</h3>
+            <p>8 步带分支架构交互图 + 5 种线上故障状态灯推演台 + pipeline.py 收敛步进</p>
+          </a>
+          <a class="nav-card" href="./module02/day12/03_module2_interview_flashcards.html">
+            <span class="tier-pill pill-green">目标 2 后半 · 20 分</span>
+            <h3>03｜12 道企业真题连环追问与错题防复发训练场</h3>
+            <p>12 张可筛选打卡真题卡 + 2 分钟网关自述演进 + 错题红线警报与简历量化写法</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">7</span> 模块二 · Day 11（异步长任务与断网续播 · 交互式网页版）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          主题：<strong>解决 1 分钟深度诊断卡超时、进电梯断网丢进度，以及多人同时狂点时的并发体检</strong>
+        </p>
+        <div class="card-grid">
+          <a class="nav-card" href="./module02/day11/00_overview.html">
+            <span class="tier-pill pill-blue">导学 + 前置分级</span>
+            <h3>00｜任务要跑一分钟时，怎么不超时、不丢进度？</h3>
+            <p>白话演进因果链 + 传统死等 vs 异步接单对比小剧场 + 三档前置轻重分级</p>
+          </a>
+          <a class="nav-card" href="./module02/day11/01_async_long_task_redis.html">
+            <span class="tier-pill pill-red">目标 1 · 50 分</span>
+            <h3>01｜用异步长任务模式，解决超时与重复提交</h3>
+            <p>传统与异步全局对比 + 带分支流程图 + 顺疑问引出知识点 + 状态机沙盒 + V0→V2 步进代码</p>
+          </a>
+          <a class="nav-card" href="./module02/day11/02_sse_reconnect_last_event_id.html">
+            <span class="tier-pill pill-amber">目标 2 · 30 分</span>
+            <h3>02｜进电梯断网 3 秒也不丢字：进度流断点续播</h3>
+            <p>拔网线实时模拟器（亲眼对比丢字与补帧）+ 无竞态续传代码 + 收官生产选型</p>
+          </a>
+          <a class="nav-card" href="./module02/day11/03_module2_loadtest_and_review.html">
+            <span class="tier-pill pill-green">目标 3 · 20 分</span>
+            <h3>03｜上线前并发压测与模块二全面体检</h3>
+            <p>并发雪崩故障实验室 + 混合流量压测脚本 + 5 大生产红线交互自检表</p>
+          </a>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">8</span> 历史 Markdown 讲义索引（Day 5 ～ Day 10）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          此前已生成的 Markdown 笔记保留在原路径，方便你随时对比或离线翻看：
+        </p>
+        <details class="tier-lookup" open>
+          <summary>📂 展开查看模块二 Day 5 ～ Day 10 讲义文件清单</summary>
+          <div class="tier-lookup-body">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>天数</th>
+                  <th>核心主题</th>
+                  <th>目录入口</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Day 5</strong></td>
+                  <td>指数退避重试、主备模型降级、strict 结构化输出</td>
+                  <td><a href="./module02/day05/00_overview_and_prereqs.md">day05/00_overview_and_prereqs.md</a></td>
+                </tr>
+                <tr>
+                  <td><strong>Day 7</strong></td>
+                  <td>原生多步并发 Function Calling 闭环（已 89 分通关）</td>
+                  <td><a href="./module02/day07/00_overview_and_prereqs.md">day07/00_overview_and_prereqs.md</a></td>
+                </tr>
+                <tr>
+                  <td><strong>Day 8</strong></td>
+                  <td>分层 System Prompt、XML 隔离与 Prompt Caching 实测</td>
+                  <td><a href="./module02/day08/00_overview_and_prereqs.md">day08/00_overview_and_prereqs.md</a></td>
+                </tr>
+                <tr>
+                  <td><strong>Day 9</strong></td>
+                  <td>多模型路由、Token 级滑动窗口限流与 LiteLLM</td>
+                  <td><a href="./module02/day09/00_overview_and_prereqs.md">day09/00_overview_and_prereqs.md</a></td>
+                </tr>
+                <tr>
+                  <td><strong>Day 10</strong></td>
+                  <td>Redis 向量语义缓存、阈值误命中调优与 ROI 核算</td>
+                  <td><a href="./module02/day10/00_overview_and_prereqs.md">day10/00_overview_and_prereqs.md</a></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+    </main>
+  </div>
+
+  <script src="./_assets/lesson.js"></script>
+</body>
+</html>

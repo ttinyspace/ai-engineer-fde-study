@@ -1,0 +1,28 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# IDE & OS
+.vscode/
+.idea/
+.jbeval/
+.DS_Store
+Thumbs.db
+
+# Local data & logs
+logs/
+*.log
+stage2_code/data/
+
+# Markdown docs (local only)
+*.md
+*.MD

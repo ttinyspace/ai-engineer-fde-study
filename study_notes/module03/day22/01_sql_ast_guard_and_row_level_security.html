@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 22｜01 语法树安全拦截、行级权限自动注入与只读防线</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+  <style>
+    .unlock-box {
+      border: 1.5px dashed var(--accent);
+      background: color-mix(in srgb, var(--accent-soft) 50%, var(--card));
+      border-radius: var(--radius);
+      padding: 18px 22px;
+      margin: 16px 0;
+    }
+    .unlock-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 10px;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.92rem;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .unlock-btn:hover {
+      opacity: 0.92;
+    }
+  </style>
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="../day21/02_few_shot_sql_and_architecture_selection.html">Day 21·02 例题与选型</a>
+        <a class="nav-pill active" href="./01_sql_ast_guard_and_row_level_security.html">Day 22·01 安全拦截与行级权限</a>
+        <a class="nav-pill" href="./02_sql_self_healing_and_production_selection.html">Day 22·02 自修复与方案选型</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 22（目标 1 + 目标 2 · 80 分 · 【实战级】）</span>
+        </div>
+        <h1>大模型写的 SQL 敢直接跑吗？语法树安全拦截、行级权限自动注入与只读防线全拆解</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">📖 阶段一：原理与架构讲义（代码待学完后按需触发实跑生成）</div>
+          <p style="margin:0;">
+            <strong>✅ 已核验：</strong>本机 <code>stage2_code/.venv</code> 环境为 <strong><code>Python 3.12.10</code></strong>、内置 <strong><code>SQLite 3.49.1</code></strong>、<strong><code>qdrant-client 1.20.1</code></strong>、<strong><code>pydantic 2.14.4</code></strong>、<strong><code>openai 3.62.2</code></strong>；文中的 SQLite 内核防线片段（<code>PRAGMA query_only = ON</code>、<code>set_authorizer</code> 禁 <code>sqlite_master</code> 与未授权递归、<code>set_progress_handler</code> 中止大表 <code>CROSS JOIN</code>）均已在本机实跑核验；表名与权限规则承接 Day 21 Solar-CZ 16 表（<code>WS-01 / WS-02</code>、<code>L1～L4</code> 密级）。<br/>
+            <strong>⏳ 待对齐：</strong><strong><code>sqlglot</code></strong>（MIT 协议，存量常见 <code>25.x～26.x</code> / PyPI 最新 <code>30.41.0</code>）当前<strong>未安装</strong>在本机 <code>.venv</code>，本文不对它编造本机实跑输出，仅讲清语法树解析、作用域遍历与安全改写原理；安全拦截器、只读执行器及完整单测待阶段二安装后实跑回填。
+          </p>
+        </div>
+        <p class="hero-lead">
+          Day 21 已经打通“选对表、补对桥、找对标杆例题、生成候选 SQL”。但大模型吐出来的语句绝不能直接裸奔进生产数据库——本篇把执行前最关键的两道生死门拆透：结构化只读拦截、自动套上行级数据权限滤镜与行数上限，再叠加数据库内核级只读保险。
+        </p>
+        <div class="meta-row">
+          <span>🗂️ 同名笔记：<a href="./01_sql_ast_guard_and_row_level_security.md">01_sql_ast_guard_and_row_level_security.md</a></span>
+          <span>⏭️ 下一篇：<a href="./02_sql_self_healing_and_production_selection.html">报错自修复闭环与方案选型 →</a></span>
+        </div>
+      </section>
+
+      <!-- 第一节：纯大白话，零偷跑 -->
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">1</span> 从“敢直接跑就等背锅”看懂 SQL 安全执行的全局流程</h2>
+
+        <h3>1.1 直接跑大模型生成的 SQL，一线必撞哪 4 个惨案？</h3>
+        <ol>
+          <li><strong>夹带写操作或删表语句</strong>：提示词被污染或用户夹带诱导，模型吐出修改、删除、建表甚至分号拼接的两条语句，瞬间毁掉业务表。</li>
+          <li><strong>探查系统目录表或偷看涉密财务表</strong>：普通工艺员诱导模型查系统目录或偷查 <code>cost_ledgers</code>（财务敏感表），直接泄密。</li>
+          <li><strong>漏写车间过滤条件，导致跨车间数据泄露</strong>：表选对了，但模型少写“只查一车间”的条件，一车间员工看光二车间和全厂的运行与维修花费。</li>
+          <li><strong>不带行数上限或无条件大表连表，打爆库和接口</strong>：一条没有行数限制的全表关联把几十万行明细拉进 Python 内存，接口内存溢出并拖慢核心业务库。</li>
+        </ol>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ SQL 安全执行全局流转图（静态可点击，先看清 Yes/No 分支，第 2～3 节再逐环亮正式学名）</span>
+            <span class="tier-pill pill-blue">👆 点击任意节点查看职责</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 1040 250" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-d22-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <!-- 连线 -->
+                <line x1="146" y1="95" x2="174" y2="95" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d22-1)"/>
+                <path d="M 248 135 L 248 180" stroke="#dc2626" stroke-width="2" fill="none" marker-end="url(#arr-d22-1)"/>
+                <text x="256" y="163" font-size="11" fill="#dc2626" font-weight="700">No</text>
+                <line x1="322" y1="95" x2="352" y2="95" stroke="#059669" stroke-width="2" marker-end="url(#arr-d22-1)"/>
+                <text x="326" y="85" font-size="11" fill="#047857" font-weight="700">Yes</text>
+
+                <path d="M 426 135 L 426 180" stroke="#dc2626" stroke-width="2" fill="none" marker-end="url(#arr-d22-1)"/>
+                <text x="434" y="163" font-size="11" fill="#dc2626" font-weight="700">No</text>
+                <line x1="500" y1="95" x2="530" y2="95" stroke="#059669" stroke-width="2" marker-end="url(#arr-d22-1)"/>
+                <text x="504" y="85" font-size="11" fill="#047857" font-weight="700">Yes</text>
+
+                <line x1="678" y1="95" x2="708" y2="95" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d22-1)"/>
+                <line x1="848" y1="95" x2="878" y2="95" stroke="#64748b" stroke-width="2" marker-end="url(#arr-d22-1)"/>
+                <path d="M 948 135 L 948 180" stroke="#d97706" stroke-width="2" fill="none" marker-end="url(#arr-d22-1)"/>
+                <text x="956" y="163" font-size="11" fill="#b45309" font-weight="700">No</text>
+
+                <g class="svg-node" data-step="s1_in">
+                  <rect x="12" y="57" width="134" height="76" rx="10" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="79" y="89" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">1. 候选 SQL</text>
+                  <text x="79" y="110" text-anchor="middle" font-size="10.2" fill="#4338ca">来自大模型生成</text>
+                  <text x="79" y="124" text-anchor="middle" font-size="10.2" fill="#4338ca">绝不直接执行</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_ro">
+                  <rect x="176" y="57" width="146" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="249" y="89" text-anchor="middle" font-size="12" font-weight="700" fill="#7c2d12">2. 单条且纯查询？</text>
+                  <text x="249" y="110" text-anchor="middle" font-size="10.2" fill="#c2410c">拆解语法结构逐层查</text>
+                  <text x="249" y="124" text-anchor="middle" font-size="10.2" fill="#c2410c">含任何写操作全拒</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_blk1">
+                  <rect x="176" y="182" width="146" height="48" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+                  <text x="249" y="210" text-anchor="middle" font-size="11.2" font-weight="700" fill="#991b1b">拦截 + 记录审计日志</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_tbl">
+                  <rect x="354" y="57" width="146" height="76" rx="10" fill="#fff7ed" stroke="#ea580c" stroke-width="1.8"/>
+                  <text x="427" y="89" text-anchor="middle" font-size="12" font-weight="700" fill="#7c2d12">3. 表与函数合规？</text>
+                  <text x="427" y="110" text-anchor="middle" font-size="10.2" fill="#c2410c">只允许白名单业务表</text>
+                  <text x="427" y="124" text-anchor="middle" font-size="10.2" fill="#c2410c">禁系统表/危险函数</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_blk2">
+                  <rect x="354" y="182" width="146" height="48" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.6"/>
+                  <text x="427" y="210" text-anchor="middle" font-size="11.2" font-weight="700" fill="#991b1b">拦截 + 拒绝越权探查</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_rw">
+                  <rect x="532" y="57" width="146" height="76" rx="10" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="605" y="89" text-anchor="middle" font-size="12" font-weight="700" fill="#0c4a6e">4. 自动套安全滤镜</text>
+                  <text x="605" y="110" text-anchor="middle" font-size="10.2" fill="#0369a1">注入车间/密级过滤</text>
+                  <text x="605" y="124" text-anchor="middle" font-size="10.2" fill="#0369a1">强制压住行数上限</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_exec">
+                  <rect x="710" y="57" width="138" height="76" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="779" y="89" text-anchor="middle" font-size="12" font-weight="700" fill="#064e3b">5. 只读库限时跑</text>
+                  <text x="779" y="110" text-anchor="middle" font-size="10.2" fill="#047857">内核只读 + 授权锁</text>
+                  <text x="779" y="124" text-anchor="middle" font-size="10.2" fill="#047857">+ 超时强杀熔断</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_ok">
+                  <rect x="880" y="57" width="146" height="76" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8"/>
+                  <text x="953" y="89" text-anchor="middle" font-size="12" font-weight="700" fill="#312e81">6. 成功？返回结果</text>
+                  <text x="953" y="110" text-anchor="middle" font-size="10.2" fill="#4338ca">Yes → 受限结果集</text>
+                  <text x="953" y="124" text-anchor="middle" font-size="10.2" fill="#4338ca">供表格与摘要展示</text>
+                </g>
+
+                <g class="svg-node" data-step="s1_heal">
+                  <rect x="880" y="182" width="146" height="48" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+                  <text x="953" y="210" text-anchor="middle" font-size="11.2" font-weight="700" fill="#92400e">移交第 2 篇自修复</text>
+                </g>
+              </svg>
+            </div>
+            <div class="callout info" style="margin:12px 0 0;">
+              <div data-step-detail="s1_in"><strong>1. 收到候选 SQL：</strong>永远把大模型生成的 SQL 当成“不可信外部输入”，进入安检流水线，同时读取后端鉴权解析出来的用户角色与允许车间。</div>
+              <div data-step-detail="s1_ro" style="display:none;"><strong>2. 单条且纯查询检查：</strong>把语句按语法结构拆开，验证仅有 1 条语句且任意嵌套深度里都绝不含修改、删除、建表或配置变更命令。</div>
+              <div data-step-detail="s1_blk1" style="display:none;"><strong>拦截写操作/多语句：</strong>安全策略拒绝属于不可修复的硬拦截，立刻返回友好拒绝提示并写入审计日志（绝不发回大模型重试绕过！）。</div>
+              <div data-step-detail="s1_tbl" style="display:none;"><strong>3. 表与函数合规检查：</strong>提取所有真实物理表名，核对是否都在当前用户的允许清单内；屏蔽系统目录表、危险函数和无必要递归/笛卡尔积。</div>
+              <div data-step-detail="s1_blk2" style="display:none;"><strong>拦截越权探查：</strong>例如普通工艺员试图访问财务表 <code>cost_ledgers</code> 或探查数据库内部结构表，当场拦截留痕。</div>
+              <div data-step-detail="s1_rw" style="display:none;"><strong>4. 自动套上安全滤镜：</strong>由后端代码自动在查询上叠加车间/部门行级过滤条件，并把缺失或过大的返回行数上限压回安全阈值，再由解析器重新输出干净标准 SQL。</div>
+              <div data-step-detail="s1_exec" style="display:none;"><strong>5. 只读库限时执行：</strong>通过独立只读连接进入数据库，叠加内核授权回调和执行步数/超时熔断，即使应用层出现极端漏网也能兜底守住底线。</div>
+              <div data-step-detail="s1_ok" style="display:none;"><strong>6. 执行成功：</strong>拿回受限行数与受限车间范围的结果集，交由前端表格展示并做截断脱敏后供模型总结。</div>
+              <div data-step-detail="s1_heal" style="display:none;"><strong>执行报错：</strong>如果是列名拼错、歧义或方言差异，移交下一篇的“错误分诊 + 有上限自修复闭环”，并且每轮修复完必须重新回到本图的第 2 步重过安检门！</div>
+            </div>
+          </div>
+        </div>
+
+        <h3>1.2 旧做法 vs 新做法对照</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>对比维度</th>
+              <th>旧做法（提示词叮嘱 + 关键字黑名单）</th>
+              <th>新做法（结构化解析白名单 + 自动改写 + 数据库只读兜底）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>只读可靠性</strong></td><td>极低：注释、换行、大小写混写或嵌套写操作轻松绕过</td><td>极高：拆成结构化节点逐层核验，无死角</td></tr>
+            <tr><td><strong>误杀正常查询</strong></td><td>高：备注里含 <code>"DROP"</code> 字样即被误拦</td><td>低：能分清“字符串内容”与“真正命令动词”</td></tr>
+            <tr><td><strong>行级权限保障</strong></td><td>靠模型自觉写 <code>WHERE</code>，偶发漏写即泄密</td><td>后端代码强制改写注入，模型忘了写也绝不泄密</td></tr>
+            <tr><td><strong>防拖库与慢查询</strong></td><td>无硬上限，一条大表连表就打满 CPU</td><td>应用层压行数上限 + 数据库内核超时强杀</td></tr>
+            <tr><td><strong>审计可解释性</strong></td><td>只报“命中违禁词”，说不清拦了啥</td><td>明确区分拦截码（表越权 / 危险节点 / 多语句 / 超时）</td></tr>
+          </tbody>
+        </table>
+
+        <div class="callout warn">
+          <div class="callout-title">前置知识轻重标明</div>
+          <ul style="margin:0;">
+            <li><strong>【必会】</strong>：基础查询语法（<code>SELECT</code>、<code>WHERE</code>、<code>JOIN</code>、<code>LEFT JOIN</code>、<code>GROUP BY</code>、<code>LIMIT</code>）、布尔运算符优先级（<strong><code>AND</code> 高于 <code>OR</code></strong>）、子查询；</li>
+            <li><strong>【了解即可】</strong>：各数据库系统目录表名称（SQLite <code>sqlite_master</code>、Postgres <code>pg_catalog</code>）及底层连接授权钩子函数名。</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- 第二节：目标1 AST 拦截 -->
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 语法树只读强拦截（目标 1 · 40 分）</h2>
+
+        <h3>2.1 新概念四步法：抽象语法树（AST）与为什么关键字黑名单必翻车</h3>
+        <ul>
+          <li><strong>为什么需要它：</strong>SQL 是嵌套语言，正则/字符串包含必然“两头挨打”——① <strong>误杀合法查询</strong>：<code>WHERE remark LIKE '%voltage drop%'</code>（备注写“电压骤降”）被误杀成删表；② <strong>放行真实攻击</strong>：注释绕过 <code>/* 查 */ DELETE</code>、多语句 <code>SELECT 1; DELETE ...</code>、以及最阴险的 <code>WITH d AS (DELETE FROM furnaces RETURNING *) SELECT * FROM d</code>（连查开头是不是 <code>SELECT</code> 都能骗过！）。</li>
+          <li><strong>大白话定义：</strong>先用解析器把整条 SQL 拆解成一棵分层分角色的“语法积木树”——哪个词是普通文本、哪个词是命令动词、哪个是临时表名、哪个是真实物理表，一目了然，再逐层安检。</li>
+          <li><strong>极简例子：</strong>拆解 <code>WHERE remark = 'drop'</code> 时，<code>'drop'</code> 被标为<strong>字符串字面量</strong>，放行；拆解 <code>WITH d AS (DELETE ...) SELECT * FROM d</code> 时，子节点扫出 <strong><code>Delete</code> 命令节点</strong>，当场拦截。</li>
+          <li><strong>正式学名：</strong>这棵分层树叫 <strong><code>AST</code>（Abstract Syntax Tree，抽象语法树）</strong>；<code>WITH d AS (...)</code> 叫 <strong><code>CTE</code>（Common Table Expression，公用表表达式）</strong>；Python 做多方言 SQL 解析与改写最顺手的开源库是 <strong><code>sqlglot</code></strong>（MIT，存量常见 <code>25.x～26.x</code>，PyPI 最新 <code>30.41.0</code>；<em>本机暂未安装，阶段二实跑回填</em>）。</li>
+        </ul>
+
+        <h3>2.2 6 道语法树白名单防线（缺一不可）</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>关卡</th>
+              <th>防什么攻击 / 事故</th>
+              <th>语法树怎么判</th>
+              <th>拦截标识</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>1. 单语句强校验</strong></td><td>分号多语句注入（Stacked Queries）</td><td>解析结果过滤空句后<strong>长度必须严格等于 1</strong></td><td><code>MULTI_STATEMENT</code></td></tr>
+            <tr><td><strong>2. 全树只读校验</strong></td><td><code>WITH...DELETE</code>、子查询藏写操作、<code>PRAGMA</code>、<code>ATTACH</code></td><td>根节点须为 <code>Select / Union / Intersect / Except</code>，且<strong>整树任意深度</strong>严禁出现 <code>Insert/Update/Delete/Drop/Alter/Create/Truncate/Attach/Pragma/Copy/Command</code></td><td><code>NON_READONLY_NODE</code></td></tr>
+            <tr><td><strong>3. 物理表白名单</strong></td><td>偷查 <code>cost_ledgers</code> 或探查系统目录表</td><td>提取全部物理表引用（<strong>先剔除 <code>CTE</code> 临时表名防误杀</strong>），须全在当前用户白名单内；硬封 <code>sqlite_master</code>、<code>sqlite_schema</code>、<code>information_schema</code>、<code>pg_catalog</code>、<code>mysql</code>、<code>sys</code></td><td><code>TABLE_FORBIDDEN</code></td></tr>
+            <tr><td><strong>4. 危险函数封杀</strong></td><td>读文件、加载扩展、睡眠拖库</td><td>遍历函数调用节点，拦 <code>load_extension</code>、<code>pg_read_file</code>、<code>pg_sleep</code>、<code>sleep</code>、<code>benchmark</code> 及 <code>INTO OUTFILE</code></td><td><code>DANGEROUS_FUNCTION</code></td></tr>
+            <tr><td><strong>5. 算力炸弹拦截</strong></td><td>无限递归、无条件笛卡尔积打满 CPU</td><td>默认拦非必要 <code>WITH RECURSIVE</code> 与无连接条件的 <code>CROSS JOIN</code></td><td><code>RESOURCE_RISK</code></td></tr>
+            <tr><td><strong>6. 显式绑定方言</strong></td><td><strong>解析器差异（<code>Parser Differential</code>）</strong></td><td>解析与回写<strong>强制传 <code>dialect</code></strong>（<code>sqlite/postgres/mysql</code>），且<strong>只执行解析器重新生成的规范 SQL</strong></td><td>消除方言歧义绕过</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 第三节：目标2 行级权限与数据库兜底 -->
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 行级数据权限自动注入、LIMIT 熔断与数据库纵深兜底（目标 2 · 40 分）</h2>
+
+        <h3>3.1 新概念四步法：行级数据权限（Row-Level Security）</h3>
+        <p>呼应 <strong>Day 19</strong> 的 RAG 权限隔离：表级白名单挡住了整张敏感表 <code>cost_ledgers</code>，但 <code>furnaces</code>、<code>maintenance_orders</code> 等共用表同时装着 <code>WS-01</code> 与 <code>WS-02</code> 两车间的数据。由后端强制在查询上“焊死”只看本车间行的过滤滤镜，正式学名叫做 <strong><code>Row-Level Security</code>（简称 <code>RLS</code>）</strong>。</p>
+        <p><strong>极简灾难对比（<code>OR</code> 优先级事故）：</strong>一车间工艺员查“正在运行或维修中的炉子”：</p>
+        <div class="code-wrap">
+          <div class="code-header"><span>SQL 对比 · 错误字符串拼接（泄露二车间） vs 语法树正确包裹</span><button class="copy-btn" type="button">复制代码</button></div>
+          <pre><code data-lang="bash"># 原句（大模型忘了写车间条件）
+SELECT furnace_code, status FROM furnaces WHERE status = 'RUNNING' OR status = 'MAINTENANCE';
+
+# ❌ 错误：直接往末尾拼 AND（因 AND 优先级高于 OR，二车间全部 RUNNING 炉子泄露！）
+WHERE status = 'RUNNING' OR status = 'MAINTENANCE' AND workshop_id = 'WS-01';
+
+# ✅ 正确：在语法树里把原条件用括号整体包裹，再 AND 权限条件
+WHERE (status = 'RUNNING' OR status = 'MAINTENANCE') AND workshop_id = 'WS-01';</code></pre>
+        </div>
+
+        <h3>3.2 工程落地必踩的 4 个深水坑</h3>
+        <ol>
+          <li><strong>表别名对齐：</strong><code>FROM furnaces AS f</code> 必须注入 <code>f.workshop_id = 'WS-01'</code>，否则多表同名列报歧义错误。</li>
+          <li><strong>作用域遍历（<code>Scope</code>）与内联过滤子查询大招：</strong>只改最外层 <code>WHERE</code> 必被 <code>WITH all_f AS (SELECT furnace_code FROM furnaces) SELECT * FROM all_f</code> 绕过。除使用 <code>build_scope()</code> 遍历所有 <code>ROOT / SUBQUERY / CTE / UNION</code> 作用域外，更干净的方案是<strong>内联过滤子查询</strong>：
+            <div class="code-wrap">
+              <div class="code-header"><span>SQL · 内联过滤子查询（天然免疫 OR 优先级、LEFT JOIN 退化与 CTE 绕过）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="bash"># 把受控物理表直接替换为带权限的子查询
+FROM (SELECT * FROM furnaces WHERE workshop_id = 'WS-01') AS f</code></pre>
+            </div>
+          </li>
+          <li><strong>间接关联表无 <code>workshop_id</code> 列：</strong><code>crystal_batches</code>、<code>furnace_alarms</code> 只有 <code>furnace_id</code>。生产常用 3 招：① 注入半连接 <code>EXISTS (SELECT 1 FROM furnaces AS _acl_f WHERE _acl_f.furnace_id = crystal_batches.furnace_id AND _acl_f.workshop_id = 'WS-01')</code>；② 汇总/宽表直接冗余 <code>workshop_id</code>（<strong>企业最常用</strong>）；③ DBA 建安全视图或数据库原生 <code>RLS</code>。</li>
+          <li><strong>严禁信任前端角色与字符串拼接权限值：</strong>权限上下文必须 100% 取自后端鉴权令牌（JWT / Session），填入过滤值须走参数化绑定或严格白名单字面量构造（如正则校验 <code>^WS-\d{2}$</code>），防二次注入。</li>
+        </ol>
+
+        <h3>3.3 LIMIT 强制熔断护栏</h3>
+        <ul>
+          <li>无 <code>LIMIT</code> 自动补 <code>LIMIT 200</code>；</li>
+          <li>大模型已写 <code>LIMIT 50000</code> 必须强压回 <code>min(50000, 200) = 200</code>；</li>
+          <li>额外留意超大 <code>OFFSET</code>（如 <code>OFFSET 500000</code>）仍会拖慢扫描，需设上限或要求收窄时间范围。</li>
+        </ul>
+
+        <h3>3.4 纵深防御：数据库内核防线（本机 SQLite 3.49.1 实跑核验）</h3>
+        <p>永远不要假设应用层代码零 Bug——数据库内核必须再锁一道门（<strong><code>Defense in Depth</code></strong>）。以下最小片段已在本机 <code>Python 3.12.10</code> / <code>SQLite 3.49.1</code> 实跑通过：</p>
+        <div class="code-wrap">
+          <div class="code-header"><span>Python · SQLite query_only + set_authorizer 实跑核验片段</span><button class="copy-btn" type="button">复制代码</button></div>
+          <pre><code data-lang="python">import sqlite3
+
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE t (id INT, ws TEXT)")
+conn.execute("INSERT INTO t VALUES (1, 'WS-01'), (2, 'WS-02')")
+conn.execute("PRAGMA query_only = ON")  # 文件库再叠加 URI: file:...?mode=ro
+
+try:
+    conn.execute("DELETE FROM t")
+except Exception as e:
+    print("query_only_err:", type(e).__name__, e)
+
+
+def auth(action, arg1, arg2, dbname, source):
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION):
+        if action == sqlite3.SQLITE_READ and arg1 in (
+            "sqlite_master",
+            "sqlite_schema",
+            "sqlite_temp_master",
+        ):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY
+
+
+conn.set_authorizer(auth)
+print("select_ok:", conn.execute("SELECT * FROM t").fetchall())
+try:
+    conn.execute("SELECT name FROM sqlite_master").fetchall()
+except Exception as e:
+    print("auth_deny_err:", type(e).__name__, e)</code></pre>
+        </div>
+        <div class="callout success">
+          <div class="callout-title">✅ 本机实跑输出（含未授权递归与 CROSS JOIN 步数熔断）</div>
+          <p style="margin:0;font-family:var(--font-mono);font-size:0.86rem;">
+            query_only_err: OperationalError attempt to write a readonly database<br/>
+            select_ok: [(1, 'WS-01'), (2, 'WS-02')]<br/>
+            auth_deny_err: DatabaseError access to sqlite_master.name is prohibited<br/>
+            progress_err (WITH RECURSIVE): DatabaseError not authorized<br/>
+            cross_join_progress_err (set_progress_handler): OperationalError interrupted
+          </p>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">线上 PostgreSQL / MySQL 内核防线对照</div>
+          <p style="margin:0 0 8px;"><strong>通用底线：</strong>独立只读账号（仅 <code>GRANT SELECT</code>）+ 独立只读从库（物理隔离核心写入）。</p>
+          <p style="margin:0 0 8px;"><strong>PostgreSQL 原生 RLS（最强组合）：</strong>事务内执行 <code>BEGIN; SET LOCAL statement_timeout = '5s'; SELECT set_config('app.current_workshop', 'WS-01', true); ... COMMIT;</code>——<strong>⚠️ 连接池下严禁用普通 <code>SET</code> 代替 <code>SET LOCAL</code></strong>，否则上一位用户的车间上下文会残留在归还连接池的连接里，酿成严重串租户事故！</p>
+          <p style="margin:0;"><strong>MySQL：</strong>无原生 RLS（靠 AST 改写/安全视图/代理）；超时保护可用 <code>SET SESSION max_execution_time = 5000;</code> 或单句提示 <code>SELECT /*+ MAX_EXECUTION_TIME(5000) */ ...;</code>。</p>
+        </div>
+      </section>
+
+      <!-- 第四节：代码待解锁区 + 自测 -->
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 【⏳ 代码待解锁区】与巩固自测</h2>
+
+        <div class="unlock-box">
+          <div style="font-weight:800;font-size:1.05rem;color:var(--text-strong);">⏳ 代码待解锁区（阶段一纯教学 · 暂不写入 stage2_code）</div>
+          <ul style="margin:10px 0 4px;">
+            <li><strong>模块职责：</strong>在 <code>stage2_code/src/solar_cz_ai/sql_engine/</code> 下新建 <code>sql_guard.py</code>（基于 <code>sqlglot</code> 实现 6 道只读 AST 校验、表别名/作用域级行级权限注入及 <code>LIMIT</code> 强制熔断）与 <code>safe_executor.py</code>（封装 SQLite 只读连接、<code>set_authorizer</code>、<code>set_progress_handler</code> 超时中止与审计日志）。</li>
+            <li><strong>输入：</strong>候选 SQL 字符串、目标数据库方言（默认 <code>"sqlite"</code>）、后端鉴权可信权限上下文（允许表白名单、允许车间列表、最大行数与超时上限）。</li>
+            <li><strong>输出：</strong>结构化 <code>GuardDecision</code>（是否放行、改写后安全 SQL、拦截码）与 <code>SafeQueryResult</code>（列名、受限行数据、耗时与截断标志），及覆盖多语句、<code>WITH...DELETE</code>、<code>'drop'</code> 免疫、<code>OR</code> 优先级、<code>CTE</code> 绕过、<code>LEFT JOIN</code> 语义保真、<code>LIMIT 50000</code> 压回与超时的 <code>pytest</code> 单测。</li>
+          </ul>
+          <button class="unlock-btn" type="button" data-copy-prompt="生成 Day 22 代码">📋 一键复制：触发生成本课代码</button>
+        </div>
+
+        <h3>巩固自测（2 道选择题 + 2 道思考题）</h3>
+        <div class="quiz-card">
+          <div class="quiz-q">自测 1：为什么“正则拦截 DELETE / DROP 关键字 + 要求以 SELECT 开头”在生产环境里绝对不够用？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 因为正则执行太慢，会拖垮 GPU</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 因为它既会误杀合法查询（如备注含 'drop'），又会被 WITH d AS (DELETE ...) SELECT、注释换行与多语句轻松绕过</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 因为 PostgreSQL 和 SQLite 不支持正则匹配</button>
+          </div>
+          <div class="quiz-explain">解析：正则不懂 SQL 语法边界，分不清字面量与命令节点，也不懂 CTE 嵌套写操作；只有 AST 全树白名单核验才能封死。</div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">自测 2：一车间工艺员查询 WHERE status = 'RUNNING' OR status = 'MAINTENANCE'，若直接往末尾拼接 AND workshop_id = 'WS-01' 会发生什么？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 正常只返回一车间运行或维修中的炉子</button>
+            <button class="quiz-opt" type="button" data-correct="false">B. 语法直接报错，查询失败</button>
+            <button class="quiz-opt" type="button" data-correct="true">C. 因 AND 优先级高于 OR，等价于“全厂所有 RUNNING 炉子 OR 一车间维修炉子”，二车间在运行炉子全部泄露</button>
+          </div>
+          <div class="quiz-explain">解析：正确做法是在 AST 中把原条件整体包进括号再 AND 权限条件，或直接用内联过滤子查询替换受控表。</div>
+        </div>
+
+        <details class="tier-lookup" style="margin-top:14px;margin-bottom:10px;">
+          <summary><strong>思考题 1：</strong>做 <code>LEFT JOIN</code> 时，如果把右表 <code>maintenance_orders</code> 的权限过滤误塞进最外层 <code>WHERE</code>，会出现什么静默错误？怎么一劳永逸避开？</summary>
+          <div class="tier-lookup-body">会把右表为 <code>NULL</code>（即从未修过的炉子）全部过滤掉，导致 <code>LEFT JOIN</code> 静默退化成 <code>INNER JOIN</code>，少算了炉子总数！一劳永逸的做法是用内联过滤子查询替换受控物理表（<code>LEFT JOIN (SELECT * FROM maintenance_orders WHERE workshop_id = 'WS-01') AS m ON ...</code>），或将过滤条件放进该 <code>JOIN</code> 的 <code>ON</code> 子句中。</div>
+        </details>
+        <details class="tier-lookup">
+          <summary><strong>思考题 2：</strong>如果 <code>sql_guard.py</code> 因升级疏漏放过了 <code>sqlite_master</code>，后面还有哪两道防线能兜住？</summary>
+          <div class="tier-lookup-body">① 数据库连接层 <code>set_authorizer</code> 回调会直接拒绝读取 <code>sqlite_master</code> / <code>sqlite_schema</code>；② 线上 MySQL/Postgres 则靠最小权限独立只读账号（仅 <code>GRANT SELECT</code> 到指定业务表/安全视图，撤销非必要元数据权限）+ 只读从库做内核级兜底。</div>
+        </details>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="../day21/02_few_shot_sql_and_architecture_selection.html">← 回看：Day 21·02 例题与选型</a>
+        <a class="footer-btn" href="./02_sql_self_healing_and_production_selection.html">继续读：02 报错自修复与方案选型 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    document.querySelectorAll("[data-copy-prompt]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = btn.getAttribute("data-copy-prompt");
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand("copy");
+            document.body.removeChild(ta);
+          }
+          const old = btn.textContent;
+          btn.textContent = "已复制「" + text + "」✓";
+          setTimeout(() => { btn.textContent = old; }, 2000);
+        } catch (_err) {
+          btn.textContent = "请手动回复：" + text;
+        }
+      });
+    });
+  </script>
+</body>
+</html>

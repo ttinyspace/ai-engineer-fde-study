@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 14 - 02｜MinerU 4.4.6 产物已经这么规范了，下游切分前到底还要收口哪 3 件事？</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="./01_pdf_etl_tools_and_hardware.html">01 工具实操与硬件实账</a>
+        <a class="nav-pill active" href="./02_mineru_output_consumer_and_eval.html">02 语料收口与下游衔接</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">模块三 · Day 14 · 02（MinerU 4.4.6 真实样本对齐与下游衔接）</span>
+        </div>
+        <h1>MinerU 4.4.6 产物已经这么规范了，下游切分前到底还要收口哪 3 件事？</h1>
+        <div class="callout info" style="margin:12px 0;">
+          <div class="callout-title">✅ 核验回执</div>
+          <p style="margin:0;"><code>stage2_code/src/solar_cz_ai/rag/mineru_loader.py</code> 已基于本机 <strong>MinerU 4.4.6</strong> 真实 21 页导出 JSON（<code>tests/fixtures/sms_api_mineru_4_4_6.json</code>）实跑通过 <code>uv run pytest</code> 与 <code>uv run ruff check</code>。</p>
+        </div>
+        <p class="hero-lead">
+          实测 <strong>MinerU 4.4.6</strong> 吐出的 <code>pages -&gt; blocks</code> JSON 已经把 <code>table</code> 块彻底拍平（自带 <code>page_idx</code>、<code>bbox</code>、Markdown 表格 <code>content</code>、<code>captions</code>、<code>footnotes</code>、<code>image_source</code>），<strong>不存在多层套娃结构</strong>。本篇只讲透：为什么只拿 <code>.md</code> 依然不够，以及喂给明天切分器前真正剩下的 3 件收口动作。
+        </p>
+        <div class="meta-row">
+          <span>📁 唯一落地代码：<code>stage2_code/src/solar_cz_ai/rag/mineru_loader.py</code></span>
+          <span>📄 同名笔记：<a href="./02_mineru_output_consumer_and_eval.md">02_mineru_output_consumer_and_eval.md</a></span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 肯定 4.4.6 的规范性，同时看清“为什么只用 <code>.md</code> 依然不够”</h2>
+        <div class="compare-grid">
+          <div class="compare-box good">
+            <div class="compare-title">✅ MinerU 4.4.6 JSON 已经开箱做好的事</div>
+            <ul>
+              <li><strong>物理页与平铺字段极清晰</strong>：每个块挂在 <code>pages[i]</code> 下自带 <code>page_idx</code> 与 <code>bbox</code>，<code>table</code> 直接平铺 <code>content</code>、<code>captions</code>、<code>footnotes</code> 和 <code>image_source</code>。</li>
+              <li><strong>跨页续块自带标记</strong>：跨页断开的正文与表格，在下一页块上明确标了 <code>"continues_prev": true</code>。</li>
+            </ul>
+          </div>
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 为什么不能只拿 <code>.md</code> 喂给明天（Day 15）？</div>
+            <ul>
+              <li><strong>纯 <code>.md</code> 丢掉了页码和坐标</strong>：<code>.md</code> 是给人类肉眼预览的视图，渲染时剥光了 <code>page_idx</code> 与 <code>bbox</code>。</li>
+              <li><strong>前端做不了“原文第几页高亮溯源”</strong>：综合项目里点击回答引用 <code>[1]</code> 跳回原 PDF 第 6 页，只能靠 JSON 里的页码与坐标。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">2</span> 从 MinerU 4.4.6 JSON 到可切分语料，真正只剩哪 3 件事？</h2>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>收口动作</th>
+              <th>真实 4.4.6 样本里的具体痛点</th>
+              <th>我们怎么处理（交接给谁？）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. 跳过版面杂项块</strong></td>
+              <td>真实 JSON 保留了 <code>type: "page_number"</code>（每页页码）、<code>"index"</code>（目录点点点）以及 <code>header / footer / aside_text</code></td>
+              <td>遍历 <code>blocks[]</code> 时直接 <code>continue</code> 跳过，不让目录和页码污染知识库向量</td>
+            </tr>
+            <tr>
+              <td><strong>2. 跨页补齐逻辑章节路径</strong><br><code>section_path</code></td>
+              <td><strong>物理分页 ≠ 逻辑章节</strong>；且实测 4.4.6 里 <code>1</code>、<code>1.3</code>、<code>1.3.3</code> 的 <code>level</code> 全标成了 <code>2</code>，还常见无空格编号（<code>1.3.3响应状态值说明</code>）和未编号子标题（<code>提交失败</code>）</td>
+              <td>顺序扫全篇并按编号推断真实层级（<code>1</code>→1级、<code>1.3</code>→2级、<code>1.3.3</code>→3级），用 <code>heading_stack</code> 贴出 <code>"1 普通短信发送 &gt; 1.3短信提交响应 &gt; 1.3.3响应状态值说明"</code></td>
+            </tr>
+            <tr>
+              <td><strong>3. 跨页续接 + 平铺拼合 + 空页安检</strong></td>
+              <td>跨页表格/正文的下半截在下一页被标为 <code>continues_prev: true</code>（且续表多带了一行 <code>| --- | --- |</code>）；<code>captions</code> 与 <code>content</code> 分放；空扫件不报错吐空字</td>
+              <td>按 <code>continues_prev</code> 缝合回上一块并记下 <code>page_end</code>；拼合 <code>captions + content + footnotes</code> 并留好 <code>image_source</code>；单页均值 &lt; 50 字打 <code>quality_warning</code> 拦截</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">3</span> 最终形态与下游去向（可直接内存调用，也可落盘调试）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          👇 这就是经过上面 3 步收口后交付给下游的标准结构（直接作为 Day 15 切分器的输入对象即可，也可按需保存为 <code>*.blocks.json</code>）：
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>json · 收口后的标准块列表（供 Day 15 / 16 / 23 直接消费）</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="bash">{
+  "doc_name": "sms_api_mineru_4_4_6",
+  "total_pages": 21,
+  "avg_chars_per_page": 491.9,
+  "quality_warning": null,
+  "blocks": [
+    {
+      "block_type": "text",
+      "page_no": 5,
+      "page_end": 6,
+      "section_path": "1 普通短信发送 > 1.3短信提交响应 > 1.3.1文本格式说明",
+      "content": "短信提交响应分为两行...如果响应的状态不是“0”，或者提交时needstatus 不等于 true，则没有 msgid，即第二行数据为空。",
+      "img_path": null,
+      "bbox": [0.182, 0.808, 0.853, 0.903]
+    },
+    {
+      "block_type": "table",
+      "page_no": 6,
+      "page_end": 7,
+      "section_path": "1 普通短信发送 > 1.3短信提交响应 > 1.3.3响应状态值说明",
+      "content": "| 代码 | 说明 |\n| --- | --- |\n| 0 | 提交成功 |\n...\n| 120 | 内容不在白名单模板中 |",
+      "img_path": "tests/fixtures/images/page_5_table_12.webp",
+      "bbox": [0.14, 0.794, 0.859, 0.907]
+    }
+  ]
+}</code></pre>
+        </div>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ MinerU 4.4.6 到下游 Day 15 / 16 / 23 的清晰衔接图</span>
+            <span class="tier-pill pill-blue">👆 点击节点查看详情</span>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 900 245" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-m" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <line x1="186" y1="120" x2="254" y2="120" stroke="#64748b" stroke-width="2" marker-end="url(#arr-m)"/>
+                <path d="M 464 96 L 610 52" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-m)"/>
+                <line x1="464" y1="120" x2="610" y2="120" stroke="#0284c7" stroke-width="2" marker-end="url(#arr-m)"/>
+                <path d="M 464 144 L 610 190" fill="none" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-m)"/>
+
+                <g class="svg-node" data-step="n1">
+                  <rect x="14" y="80" width="172" height="80" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="100" y="108" text-anchor="middle" font-size="11.5" font-weight="700" fill="#064e3b">1. MinerU 4.4.6 JSON</text>
+                  <text x="100" y="128" text-anchor="middle" font-size="10.5" fill="#047857">pages -&gt; blocks 平铺块</text>
+                  <text x="100" y="146" text-anchor="middle" font-size="10.5" fill="#047857">(含 continues_prev 标记)</text>
+                </g>
+
+                <g class="svg-node" data-step="n2">
+                  <rect x="256" y="80" width="208" height="80" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="360" y="108" text-anchor="middle" font-size="11.5" font-weight="700" fill="#312e81">2. mineru_loader.py</text>
+                  <text x="360" y="128" text-anchor="middle" font-size="10.5" fill="#4338ca">去杂项 + 跨页章节栈</text>
+                  <text x="360" y="146" text-anchor="middle" font-size="10.5" fill="#4338ca">跨页续接 + 平铺拼合 + 安检</text>
+                </g>
+
+                <g class="svg-node" data-step="n3a">
+                  <rect x="612" y="20" width="272" height="58" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="748" y="45" text-anchor="middle" font-size="11" font-weight="700" fill="#064e3b">Day 15：结构感知切分</text>
+                  <text x="748" y="63" text-anchor="middle" font-size="10" fill="#047857">正文拼 section_path，table 整张保护</text>
+                </g>
+
+                <g class="svg-node" data-step="n3b">
+                  <rect x="612" y="92" width="272" height="58" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="748" y="117" text-anchor="middle" font-size="11" font-weight="700" fill="#0c4a6e">Day 16：Qdrant 向量 + 溯源入库</text>
+                  <text x="748" y="135" text-anchor="middle" font-size="10" fill="#0369a1">page_no + page_end + bbox 存 Payload</text>
+                </g>
+
+                <g class="svg-node" data-step="n3c">
+                  <rect x="612" y="164" width="272" height="58" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="748" y="189" text-anchor="middle" font-size="11" font-weight="700" fill="#991b1b">Day 23：VLM 读图补全</text>
+                  <text x="748" y="207" text-anchor="middle" font-size="10" fill="#b91c1c">按 block_type=="image" 读图回填</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="n1"><strong>[1. MinerU 4.4.6 JSON]</strong> 已经按 <code>pages -&gt; blocks</code> 组织好页码、坐标、平铺表格字段与 <code>continues_prev</code> 续块标记，不存在嵌套套娃。</div>
+              <div data-step-detail="n2" style="display:none;"><strong>[2. mineru_loader.py]</strong> 只收口 3 件事：跳过 <code>page_number/index/header/footer</code>、按编号层级维护跨页章节栈贴出 <code>section_path</code>、缝合 <code>continues_prev</code> 跨页断块并拼合 <code>captions + content + footnotes</code> 做空页安检（兼容 2.x 扁平列表）。</div>
+              <div data-step-detail="n3a" style="display:none;"><strong>[Day 15 消费方式]</strong> 遍历 <code>LoadedDocument.blocks</code>：正文按大小切分并在每块前拼上 <code>section_path</code>；遇到 <code>table</code> 整张保护不切碎。</div>
+              <div data-step-detail="n3b" style="display:none;"><strong>[Day 16 消费方式]</strong> 文本算向量进 Qdrant Vector；<code>doc_name</code>、<code>page_no</code>、<code>page_end</code>、<code>bbox</code>、<code>section_path</code> 存进 Payload 实现点击引用跳回原 PDF 页码。</div>
+              <div data-step-detail="n3c" style="display:none;"><strong>[Day 23 消费方式]</strong> 挑选出 <code>block_type == "image"</code> 的块，拿 <code>img_path</code> 调视觉大模型生成图内逻辑文字描述。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 实跑通过的轻量读取器：<code>mineru_loader.py</code>（对齐 4.4.6 兼顾 2.x）</h2>
+        <div class="code-wrap">
+          <div class="code-head">
+            <span>python · stage2_code/src/solar_cz_ai/rag/mineru_loader.py</span>
+            <button class="copy-btn" type="button">复制代码</button>
+          </div>
+          <pre><code data-lang="python">from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from pydantic import BaseModel, Field
+
+SKIP_BLOCK_TYPES = {"header", "footer", "page_number", "aside_text", "index"}
+TITLE_BLOCK_TYPES = {"title", "doc_title", "paragraph_title"}
+
+_HEADING_NUM_RE = re.compile(r"^(\d+(?:\.\d+)*)(?:\s+|(?=[^\d.\s]))")
+_MD_TABLE_SEP_RE = re.compile(r"\|[\s:\-|]+\|")
+
+
+class CleanBlock(BaseModel):
+    """Standardized block consumed by Day 15 chunker, Day 16 Qdrant, and Day 23 VLM."""
+
+    block_type: str
+    page_no: int = Field(ge=1)
+    page_end: int | None = None
+    section_path: str = ""
+    content: str = ""
+    img_path: str | None = None
+    bbox: list[float] = Field(default_factory=list)
+
+
+class LoadedDocument(BaseModel):
+    """Validated document payload with page statistics and low-text quality warning."""
+
+    doc_name: str
+    total_pages: int
+    avg_chars_per_page: float
+    quality_warning: str | None = None
+    blocks: list[CleanBlock]
+
+
+def _extract_text_items(raw: object) -> str:
+    """Extract text from a string or a list of MinerU dict/string items."""
+    if raw is None:
+        return ""
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, list):
+        parts: list[str] = []
+        for item in raw:
+            if isinstance(item, dict):
+                txt = str(item.get("content", item.get("text", ""))).strip()
+            else:
+                txt = str(item).strip()
+            if txt:
+                parts.append(txt)
+        return "\n".join(parts).strip()
+    return str(raw).strip()
+
+
+def _infer_heading_level(
+    title_text: str,
+    btype: str,
+    blk: dict,
+    heading_stack: dict[int, str],
+) -> int:
+    """Infer logical heading depth from numbering, legacy text_level, or active stack."""
+    m = _HEADING_NUM_RE.match(title_text)
+    if m:
+        return min(4, m.group(1).count(".") + 1)
+    if isinstance(blk.get("text_level"), int):
+        return min(4, max(1, int(blk["text_level"])))
+    if btype == "doc_title" or not heading_stack:
+        return 1
+    return min(4, max(heading_stack) + 1)
+
+
+def _merge_markdown_table(prev_content: str, cont_body: str) -> str:
+    """Stitch a cross-page Markdown table fragment by dropping spurious separator rows."""
+    kept_lines: list[str] = []
+    for line in cont_body.strip().splitlines():
+        stripped = line.strip()
+        if stripped and _MD_TABLE_SEP_RE.fullmatch(stripped) and "---" in stripped:
+            continue
+        if stripped:
+            kept_lines.append(line.rstrip())
+    if not kept_lines:
+        return prev_content.rstrip()
+    return f"{prev_content.rstrip()}\n" + "\n".join(kept_lines)
+
+
+def _stitch_text(prev_text: str, cont_text: str) -> str:
+    """Join cross-page text fragments without inserting unwanted spaces in CJK text."""
+    left = prev_text.rstrip()
+    right = cont_text.lstrip()
+    if not left:
+        return right
+    if not right:
+        return left
+    if left[-1].isascii() and left[-1].isalnum() and right[0].isascii() and right[0].isalnum():
+        return f"{left} {right}"
+    if left[-1] == "_" and right[0].isascii() and right[0].isalnum():
+        return f"{left} {right}"
+    return f"{left}{right}"
+
+
+def _resolve_total_pages(data: object, page_block_pairs: list[tuple[int, dict]]) -> int:
+    """Determine physical page count from metadata, pages array, or max page index."""
+    if isinstance(data, dict):
+        meta_pages = data.get("metadata", {}).get("document", {}).get("page_count")
+        if isinstance(meta_pages, int) and meta_pages > 0:
+            return meta_pages
+        pages = data.get("pages")
+        if isinstance(pages, list):
+            return len(pages)
+    if not page_block_pairs:
+        return 0
+    return max(p_idx for p_idx, _ in page_block_pairs) + 1
+
+
+def load_mineru_json(
+    json_path: Path,
+    *,
+    watermark_pattern: str | None = None,
+    min_chars_per_page: float = 50.0,
+) -> LoadedDocument:
+    """Load MinerU 4.x (pages -&gt; blocks) or legacy 2.x list JSON into CleanBlock records."""
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    base_dir = json_path.parent
+    wm_re = re.compile(watermark_pattern) if watermark_pattern else None
+
+    page_block_pairs: list[tuple[int, dict]] = []
+    if isinstance(data, dict) and isinstance(data.get("pages"), list):
+        for page in data["pages"]:
+            p_idx = int(page.get("page_idx", 0))
+            for blk in page.get("blocks", []):
+                page_block_pairs.append((p_idx, blk))
+    elif isinstance(data, list):
+        for blk in data:
+            page_block_pairs.append((int(blk.get("page_idx", 0)), blk))
+
+    heading_stack: dict[int, str] = {}
+    blocks: list[CleanBlock] = []
+    total_chars = 0
+
+    for page_idx, blk in page_block_pairs:
+        btype = str(blk.get("type", "text"))
+        if btype in SKIP_BLOCK_TYPES:
+            continue
+
+        page_no = page_idx + 1
+        bbox = [float(v) for v in blk.get("bbox", [])]
+
+        if btype in TITLE_BLOCK_TYPES or (
+            btype == "text" and isinstance(blk.get("text_level"), int)
+        ):
+            title_txt = _extract_text_items(blk.get("content", blk.get("text")))
+            if title_txt:
+                lvl = _infer_heading_level(title_txt, btype, blk, heading_stack)
+                heading_stack[lvl] = title_txt
+                for deeper in [k for k in heading_stack if k &gt; lvl]:
+                    del heading_stack[deeper]
+                total_chars += len(title_txt)
+                sec_path = " &gt; ".join(heading_stack[k] for k in sorted(heading_stack))
+                blocks.append(
+                    CleanBlock(
+                        block_type="title",
+                        page_no=page_no,
+                        section_path=sec_path,
+                        content=title_txt,
+                        bbox=bbox,
+                    )
+                )
+            continue
+
+        sec_path = " &gt; ".join(heading_stack[k] for k in sorted(heading_stack))
+
+        if btype == "table":
+            cap = _extract_text_items(blk.get("captions") or blk.get("table_caption"))
+            body = _extract_text_items(blk.get("content") or blk.get("table_body"))
+            foot = _extract_text_items(blk.get("footnotes") or blk.get("table_footnote"))
+            img_rel = blk.get("image_source") or blk.get("img_path")
+            img_path = str((base_dir / str(img_rel)).as_posix()) if img_rel else None
+
+            if blk.get("continues_prev") is True and blocks and blocks[-1].block_type == "table":
+                merged = _merge_markdown_table(blocks[-1].content, body)
+                if foot:
+                    merged = f"{merged}\n{foot}".strip()
+                blocks[-1].content = merged
+                blocks[-1].page_end = page_no
+                total_chars += len(body)
+                continue
+
+            content = "\n".join(part for part in (cap, body, foot) if part)
+            total_chars += len(body)
+            blocks.append(
+                CleanBlock(
+                    block_type="table",
+                    page_no=page_no,
+                    section_path=sec_path,
+                    content=content,
+                    img_path=img_path,
+                    bbox=bbox,
+                )
+            )
+            continue
+
+        if btype == "image":
+            cap = _extract_text_items(
+                blk.get("captions") or blk.get("img_caption") or blk.get("image_caption")
+            )
+            foot = _extract_text_items(
+                blk.get("footnotes") or blk.get("img_footnote") or blk.get("image_footnote")
+            )
+            content = "\n".join(part for part in (cap, foot) if part)
+            img_rel = blk.get("image_source") or blk.get("img_path")
+            img_path = str((base_dir / str(img_rel)).as_posix()) if img_rel else None
+            total_chars += len(content)
+            blocks.append(
+                CleanBlock(
+                    block_type="image",
+                    page_no=page_no,
+                    section_path=sec_path,
+                    content=content,
+                    img_path=img_path,
+                    bbox=bbox,
+                )
+            )
+            continue
+
+        txt = _extract_text_items(blk.get("content", blk.get("text")))
+        if wm_re:
+            txt = wm_re.sub("", txt).strip()
+        if not txt:
+            continue
+
+        if btype == "text" and blk.get("continues_prev") is True and blocks:
+            if blocks[-1].block_type == "text":
+                blocks[-1].content = _stitch_text(blocks[-1].content, txt)
+                blocks[-1].page_end = page_no
+                total_chars += len(txt)
+                continue
+
+        total_chars += len(txt)
+        blocks.append(
+            CleanBlock(
+                block_type=btype,
+                page_no=page_no,
+                section_path=sec_path,
+                content=txt,
+                bbox=bbox,
+            )
+        )
+
+    total_pages = _resolve_total_pages(data, page_block_pairs)
+    avg_chars = round(total_chars / total_pages, 1) if total_pages else 0.0
+    warn = (
+        f"单页均值仅 {avg_chars} 字符（&lt;{min_chars_per_page}），疑似空扫/加密PDF"
+        if total_pages &gt; 0 and avg_chars &lt; min_chars_per_page
+        else None
+    )
+
+    return LoadedDocument(
+        doc_name=json_path.stem.replace("_middle", "").replace("_content_list", ""),
+        total_pages=total_pages,
+        avg_chars_per_page=avg_chars,
+        quality_warning=warn,
+        blocks=blocks,
+    )</code></pre>
+        </div>
+
+        <div class="callout warn">
+          <div class="callout-title">✅ 今日实操闭环清单</div>
+          <ol style="margin:6px 0 0;padding-left:20px;">
+            <li>对比同一份 PDF 用 <code>pypdf</code> 和 MinerU 产出的结果，记录 2 处真实差异；</li>
+            <li>检查 <code>stage2_code/src/solar_cz_ai/rag/mineru_loader.py</code> 解析 <code>tests/fixtures/sms_api_mineru_4_4_6.json</code> 后的输出（<code>page_no</code>、<code>page_end</code>、跨页 <code>section_path</code> 与缝合后的跨页 <code>table</code>）；</li>
+            <li>确认 <code>uv run pytest tests/test_mineru_loader.py</code> 与 <code>uv run ruff check src/solar_cz_ai/rag/mineru_loader.py tests/test_mineru_loader.py</code> 全部通过。</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 面试场景自测（点击判对错）</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. MinerU 4.4.6 的 JSON 已经按 <code>pages -&gt; blocks</code> 组织好页码、坐标并把表格拍平了，为什么喂给切分器前还要用 <code>mineru_loader.py</code> 收口一下？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="false">A. 因为 MinerU 4.4.6 的 JSON 里没有表格内容，必须自己重新提取表格</button>
+            <button class="quiz-opt" type="button" data-correct="true">B. 因为物理分页结构不等于逻辑章节结构（第 7 页表格不知道第 4/5 页的父级标题是什么），同时还需跳过 <code>page_number/index/header/footer</code> 杂项、按 <code>continues_prev</code> 缝合跨页断块、拼合平铺字段并做空页安检</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. 因为 Python 程序无法直接读取 <code>pages</code> 字段，必须强行改名为 <code>page_no</code> 才能运行</button>
+          </div>
+          <div class="quiz-explain">
+            <strong>解析：</strong> 4.4.6 已经解决物理归属与字段平铺，但跨页标题面包屑 <code>section_path</code>、杂项块过滤、<code>continues_prev</code> 断块缝合与空文档拦截仍需我们在入口顺手收口，直接交付干净结构给 Day 15 切分器。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 客户内网提供 1 台单卡 RTX 4090（24G）服务器，要求做闭源商业产品对外售卖，文档以中文双栏加跨页表为主。哪种架构回答最专业？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" type="button" data-correct="true">A. 算力上 4090 稳态约 13–15 GiB（1～1.8 页/秒，注意配高主频 CPU 防解码瓶颈）完全够用；但因为 MinerU 是 AGPL-3.0 协议，闭源商业分发须走法务评估/独立内部微服务隔离/商业授权，或对常规办公件选用 MIT 协议的 Docling</button>
+            <button class="quiz-opt" type="button" data-correct="false">B. 4090 只有 24G 显存，1000 页 PDF 会随页数增加把 KV Cache 撑爆 OOM</button>
+            <button class="quiz-opt" type="button" data-correct="false">C. MinerU 与 Docling 都是 MIT 协议，闭源打包进客户安装包随便卖，完全不用考虑协议</button>
+          </div>
+          <div class="quiz-explain">
+            <strong>解析：</strong> 一是按页流式处理，1000 页静态显存依然稳在 13–15 GiB；二是 AGPL-3.0 商业闭源分发合规边界是架构师/FDE 面试高频加分点。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./01_pdf_etl_tools_and_hardware.html">← 上一篇：01 工具实操与硬件实账</a>
+        <a class="footer-btn" href="../../index.html">返回学习中心首页 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+</body>
+</html>

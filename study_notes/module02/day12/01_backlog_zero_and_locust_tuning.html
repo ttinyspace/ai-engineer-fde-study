@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>01｜补齐剩余项 + 写多角色剧本压测，找到系统的并发拐点并调优</title>
+  <link rel="stylesheet" href="../../_assets/lesson.css" />
+</head>
+<body>
+  <div id="read-progress"></div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand-link" href="../../index.html">⚡ Solar-CZ AI 互动教材</a>
+      <div class="nav-pills">
+        <a class="nav-pill" href="../../index.html">首页</a>
+        <a class="nav-pill" href="./00_overview.html">00 导学</a>
+        <a class="nav-pill active" href="./01_backlog_zero_and_locust_tuning.html">01 清零与压测调优</a>
+        <a class="nav-pill" href="./02_module2_architecture_atlas.html">02 模块二全景图</a>
+        <a class="nav-pill" href="./03_module2_interview_flashcards.html">03 面试题卡库</a>
+      </div>
+      <button id="theme-toggle" class="theme-btn" type="button">🌙 深色极客</button>
+    </div>
+  </header>
+
+  <div class="page-shell">
+    <aside class="toc-sidebar">
+      <div class="toc-title">📑 本篇目录</div>
+      <nav id="toc-list"></nav>
+    </aside>
+
+    <main class="main-content">
+      <section class="hero">
+        <div class="hero-top">
+          <span class="tag">Day 12 · 目标 1（60 分）</span>
+        </div>
+        <h1>补齐剩余项 + 写多角色剧本压测，找到系统的并发拐点并调优</h1>
+        <p class="hero-lead">
+          把剩余 30 分实战模块逐一跑绿只是热身。真正让 10 年资深后端脱颖而出的，是能写出一套贴近车间真实人群配比的压测剧本，在本地一步步加压找出服务在多少并发开始崩、精准定位到底是哪个部件拖了后腿，并亲手把承压上限推高一倍。
+        </p>
+        <div class="meta-row">
+          <span>📁 本篇落地文件：<code>stage2_code/src/solar_cz_ai/scripts/locustfile.py</code></span>
+          <span>🎯 兼顾清零：Day 8 缓存 + Day 9～11 网关长任务代码验收</span>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">1</span> 为什么昨天的“齐发 60 个请求”还不够用来定上线容量？</h2>
+        <p>
+          想象一下山西太原两个单晶硅车间的早班交接高峰：1400 台炉台同时换班，几百名司炉工、工艺员和车间主任陆续打开平板。每个人的操作节奏完全不同——有人每隔两秒问一句“液面抖动标准怎么调”，有人在查完报警后停下来看十秒屏幕，还有主任发起一个一分钟的跨炉联合诊断。
+        </p>
+        <div class="compare-grid">
+          <div class="compare-box bad">
+            <div class="compare-title">❌ 只用固定 60 并发一次性齐发</div>
+            <ul>
+              <li><strong>不知道承压上限到底在哪</strong>：60 并发全过了，老板问“那 120 人同时用行不行？要开几个进程？”，你只能靠猜。</li>
+              <li><strong>测不出真实长连接累加效应</strong>：真实用户看完一个字还会停留思考几秒再发下一句，慢请求会和新请求重叠堆积。</li>
+              <li><strong>流式接口默认统计会撒谎</strong>：普通压测框架默认把“整段回答全部吐完”当响应时间，结果把本来 0.4 秒就看到第一个字、但总共说了 12 秒的流畅体验误判成 12 秒超慢接口。</li>
+            </ul>
+          </div>
+          <div class="compare-box good">
+            <div class="compare-title">✅ 多角色阶梯压测 + 定位调优后</div>
+            <ul>
+              <li><strong>一眼看清“性能拐点”</strong>：人数从 10 慢慢涨到 200，清清楚楚标出“110 并发以内首字延迟稳在 0.8s，120 并发起突然排队飙升”。</li>
+              <li><strong>按车间真实比例分配角色动作</strong>：高比例快问答、中等比例常规诊断、低比例长耗时异步任务，贴合线上真实流量构成。</li>
+              <li><strong>单机不够开多进程立刻照出隐藏 Bug</strong>：一旦用 4 个进程扩容，原本藏在进程内存字典里的限流计数和任务状态立刻露馅，逼着我们彻底收口进共享的 Redis。</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card" data-flow-root>
+        <h2><span class="section-num">2</span> 先看全局：单次脉冲测试 vs 阶梯找拐点调优闭环（含分支流程）</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          点击图上任意节点，或点右上角按钮走完整个“加压 → 盯指标 → 抓拐点 → 定根因 → 调优复测”闭环：
+        </p>
+
+        <div class="lab-box">
+          <div class="lab-header">
+            <span class="lab-title">🗺️ 阶梯压测找拐点与瓶颈调优闭环图</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="tier-pill pill-blue" data-flow-counter>第 1 / 6 步</span>
+              <button class="btn" data-flow-prev type="button">← 上一步</button>
+              <button class="btn" data-flow-next type="button">下一步 →</button>
+              <button class="btn btn-primary" data-flow-play type="button">▶ 自动演练</button>
+            </div>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap">
+              <svg viewBox="0 0 880 280" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+                  </marker>
+                </defs>
+                <!-- 连线 -->
+                <line x1="164" y1="74" x2="212" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-t)"/>
+                <line x1="364" y1="74" x2="412" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-t)"/>
+                <line x1="572" y1="74" x2="622" y2="74" stroke="#64748b" stroke-width="2" marker-end="url(#arr-t)"/>
+                <!-- 否：回环继续加压 -->
+                <path d="M 702 28 L 702 12 L 288 12 L 288 36" fill="none" stroke="#059669" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-t)"/>
+                <text x="495" y="25" text-anchor="middle" font-size="11" font-weight="700" fill="#059669">否 (指标仍健康 → 继续爬坡加压)</text>
+                <!-- 是：进入定位与调优 -->
+                <line x1="702" y1="120" x2="702" y2="176" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-t)"/>
+                <text x="748" y="152" font-size="11" font-weight="700" fill="#dc2626">是 (触达拐点!)</text>
+                <line x1="594" y1="214" x2="430" y2="214" stroke="#4f46e5" stroke-width="2" marker-end="url(#arr-t)"/>
+                <path d="M 224 214 L 92 214 L 92 114" fill="none" stroke="#4f46e5" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-t)"/>
+                <text x="158" y="232" text-anchor="middle" font-size="11" font-weight="700" fill="#4f46e5">调优后重跑验提升</text>
+
+                <g class="svg-node" data-step="t1">
+                  <rect x="20" y="38" width="144" height="72" rx="9" fill="#eef2ff" stroke="#6366f1" stroke-width="1.8"/>
+                  <text x="92" y="66" text-anchor="middle" font-size="12.5" font-weight="700" fill="#312e81">1. 写多角色剧本</text>
+                  <text x="92" y="86" text-anchor="middle" font-size="11" fill="#4338ca">按权重混发 + 停顿</text>
+                </g>
+
+                <g class="svg-node" data-step="t2">
+                  <rect x="214" y="38" width="150" height="72" rx="9" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.8"/>
+                  <text x="289" y="66" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0c4a6e">2. 阶梯爬坡加压</text>
+                  <text x="289" y="86" text-anchor="middle" font-size="11" fill="#0369a1">20 → 50 → 100 → 200</text>
+                </g>
+
+                <g class="svg-node" data-step="t3">
+                  <rect x="414" y="38" width="158" height="72" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="493" y="66" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">3. 盯紧双指标</text>
+                  <text x="493" y="86" text-anchor="middle" font-size="11" fill="#047857">首字 TTFT + /healthz</text>
+                </g>
+
+                <g class="svg-node" data-step="t4">
+                  <polygon points="702,28 784,74 702,120 620,74" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+                  <text x="702" y="69" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">5xx &gt; 1% 或</text>
+                  <text x="702" y="85" text-anchor="middle" font-size="11.5" font-weight="700" fill="#78350f">P95 突然翻倍?</text>
+                </g>
+
+                <g class="svg-node" data-step="t5">
+                  <rect x="596" y="178" width="212" height="72" rx="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.8"/>
+                  <text x="702" y="206" text-anchor="middle" font-size="12.5" font-weight="700" fill="#7f1d1d">5. 锁定拐点并定位根因</text>
+                  <text x="702" y="226" text-anchor="middle" font-size="11" fill="#991b1b">看 /healthz、池等待、CPU</text>
+                </g>
+
+                <g class="svg-node" data-step="t6">
+                  <rect x="226" y="178" width="202" height="72" rx="9" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+                  <text x="327" y="206" text-anchor="middle" font-size="12.5" font-weight="700" fill="#064e3b">6. 针对性调优推高拐点</text>
+                  <text x="327" y="226" text-anchor="middle" font-size="11" fill="#047857">扩连接池 / 卸阻塞 / 多Worker</text>
+                </g>
+              </svg>
+            </div>
+            <div class="lab-inspector">
+              <div data-step-detail="t1"><strong>[第 1 步 · 写多角色剧本]</strong> 模拟线上真实用户构成：5 份权重发高频 SOP 问答（测语义缓存），2 份权重发工具诊断，1 份权重发 202 异步长任务，每次请求间隔 1～3 秒思考时间。</div>
+              <div data-step-detail="t2" style="display:none;"><strong>[第 2 步 · 阶梯爬坡加压]</strong> 不再瞬间齐发，而是每秒新增 5 个虚拟用户，稳住每级台阶 30 秒，让连接池队列、滑动窗口限流和缓存热度真实体现出来。</div>
+              <div data-step-detail="t3" style="display:none;"><strong>[第 3 步 · 盯紧双指标]</strong> 对流式 SSE 接口，专门在读到第一帧数据时就手动打点上报“首字 TTFT”；同时每 200ms 探一次 <code>/healthz</code>。</div>
+              <div data-step-detail="t4" style="display:none;"><strong>[第 4 步 · 判断分支]</strong> 如果此时 5xx 错误率还在 1% 以内、且 <code>/healthz</code> 和 TTFT P95 曲线平缓，走 <strong>否</strong> 分支继续加并发；一旦延迟陡升或报错冒头，走 <strong>是</strong> 分支锁定当前并发数为“性能拐点”。</div>
+              <div data-step-detail="t5" style="display:none;"><strong>[第 5 步 · 四象限定位根因]</strong> 依据 <code>/healthz</code> 延迟、容器 CPU、Redis 耗时和 httpx 连接池排队报错，一分钟精准区分“同步代码堵死”“连接池太小”“缓存穿底”还是“单进程 CPU 到顶”。</div>
+              <div data-step-detail="t6" style="display:none;"><strong>[第 6 步 · 调优与复测验证]</strong> 针对性改完一处，重跑同一份阶梯剧本，记录拐点并发数从多少抬升到多少（例如从 50 并发抬升至 180 并发），写入你的面试量化证据。</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">3</span> 顺着流程认识 4 个压测与调优核心概念</h2>
+        <div class="concept-grid">
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 1：怎么用代码表达“多数人问简单问题、少数人跑重诊断、每次中间停两秒”？</div>
+            <div class="concept-title">📘 概念 1：多角色权重剧本（<code>HttpUser</code> + <code>@task(weight)</code> + <code>between</code>）</div>
+            <p>
+              在 <strong>Locust</strong> 压测框架里，一个 <code>HttpUser</code> 类代表一类虚拟用户。用 <code>wait_time = between(1, 3)</code> 模拟人看完回答停顿 1～3 秒再点下一次；给方法挂上 <code>@task(5)</code>、<code>@task(2)</code>、<code>@task(1)</code>，就能让总请求里自动按 <strong>5 : 2 : 1</strong> 的比例混发不同接口。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 2：阶梯加压过程中怎么从曲线里认出系统的“承压极限”？</div>
+            <div class="concept-title">📘 概念 2：阶梯爬坡与性能拐点（Ramp-up &amp; Saturation Point）</div>
+            <p>
+              随着并发数线性上涨，一开始系统处理吞吐（RPS）跟着同步上涨、延迟几乎不变；直到某个临界并发数，队列开始积压——吞吐不再涨甚至掉头往下，而 P95 延迟陡然呈指数起飞。这个“刚要起飞前的最大健康并发数”就是<strong>性能拐点（饱和点）</strong>。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 3：压出拐点了，怎么判断是哪一层拖了后腿而不是瞎改参数？</div>
+            <div class="concept-title">📘 概念 3：四象限瓶颈定位法</div>
+            <p>
+              • <code>/healthz</code> 延迟一起飙 → 本地协程被同步阻塞 IO 卡死，用 <code>asyncio.to_thread</code> 卸载；<br>
+              • <code>/healthz</code> 很快但接口报 <code>PoolTimeout</code> → <code>httpx.Limits(max_connections)</code> 太小；<br>
+              • CPU 稳稳顶死 100%（单核） → 序列化/向量计算太重，需开启多进程 Worker；<br>
+              • 只看到 TTFT 慢、CPU 和池都闲 → 语义缓存未命中或上游模型限流排队。
+            </p>
+          </div>
+          <div class="concept-card">
+            <div class="concept-q">❓ 疑问 4：加了 <code>uvicorn --workers 4</code> 多进程扩容后，为什么限流和长任务全乱套了？</div>
+            <div class="concept-title">📘 概念 4：多进程扩容下的“无状态红线”</div>
+            <p>
+              开了 4 个 Worker 进程后，每次请求可能被操作系统随机分到不同进程。如果你图省事把“租户限流计数器”或“长任务状态字典”存在 Python 进程内存里，就会发生“限流额度被翻了 4 倍”以及“查进度接口 75% 概率报找不到任务”的严重事故——<strong>一切跨请求共享状态必须统一落进 Redis</strong>。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">4</span> 互动拐点与调优实验室：看四项调优如何把承压拐点一路向右推高</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          拖动上方并发滑块穿过当前红色拐点，再依次勾选下面 4 项真实后端调优开关，亲眼观察拐点如何向右推移、TTFT P95 曲线如何被压平：
+        </p>
+
+        <div class="lab-box" id="tuning-lab">
+          <div class="lab-header">
+            <span class="lab-title">📈 阶梯压测拐点曲线模拟器</span>
+            <span class="tier-pill pill-blue" id="tl-badge">当前并发：60 ｜ 系统拐点：45 并发</span>
+          </div>
+          <div class="lab-controls">
+            <label style="font-weight:700;font-size:0.92rem;">
+              模拟并发数：
+              <input type="range" id="tl-conc" min="10" max="300" step="10" value="60" style="vertical-align:middle;" />
+            </label>
+            <label style="font-size:0.88rem;cursor:pointer;"><input type="checkbox" id="tl-fix-sync" /> ✅ 卸载同步阻塞 (<code>to_thread</code>)</label>
+            <label style="font-size:0.88rem;cursor:pointer;"><input type="checkbox" id="tl-fix-pool" /> ✅ 调优 httpx 连接池（避开过小配置 10/20 → 200/50）</label>
+            <label style="font-size:0.88rem;cursor:pointer;"><input type="checkbox" id="tl-fix-cache" /> ✅ 开启 Redis 语义缓存</label>
+            <label style="font-size:0.88rem;cursor:pointer;"><input type="checkbox" id="tl-fix-workers" /> ✅ 4-Worker + Redis 共享状态</label>
+          </div>
+          <div class="lab-stage">
+            <div class="svg-wrap" style="margin-bottom:14px;">
+              <svg id="tl-chart" viewBox="0 0 820 220" xmlns="http://www.w3.org/2000/svg">
+                <rect x="0" y="0" width="820" height="220" rx="10" fill="rgba(148,163,184,0.06)" stroke="#cbd5e1"/>
+                <!-- 坐标轴与网格 -->
+                <line x1="65" y1="180" x2="785" y2="180" stroke="#94a3b8" stroke-width="1.5"/>
+                <line x1="65" y1="22" x2="65" y2="180" stroke="#94a3b8" stroke-width="1.5"/>
+                <line x1="65" y1="100" x2="785" y2="100" stroke="#cbd5e1" stroke-dasharray="4 4"/>
+                <text x="56" y="184" text-anchor="end" font-size="11" fill="#64748b">0s</text>
+                <text x="56" y="104" text-anchor="end" font-size="11" fill="#64748b">2.5s</text>
+                <text x="56" y="30" text-anchor="end" font-size="11" fill="#64748b">5.0s+</text>
+                <text x="65" y="200" text-anchor="middle" font-size="11" fill="#64748b">10</text>
+                <text x="305" y="200" text-anchor="middle" font-size="11" fill="#64748b">100</text>
+                <text x="545" y="200" text-anchor="middle" font-size="11" fill="#64748b">200</text>
+                <text x="780" y="200" text-anchor="middle" font-size="11" fill="#64748b">300 并发</text>
+                <!-- 动态路径与点 -->
+                <path id="tl-curve" d="" fill="none" stroke="#4f46e5" stroke-width="3.2"/>
+                <line id="tl-cur-line" x1="185" y1="22" x2="185" y2="180" stroke="#0284c7" stroke-width="1.8" stroke-dasharray="5 3"/>
+                <circle id="tl-knee-dot" cx="150" cy="140" r="7" fill="#dc2626" stroke="#ffffff" stroke-width="2"/>
+                <text id="tl-knee-lbl" x="150" y="126" text-anchor="middle" font-size="11.5" font-weight="700" fill="#dc2626">拐点</text>
+              </svg>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:14px;">
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.86rem;"><span>承压拐点并发</span><strong id="tl-m-knee">45 并发</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="tl-b-knee"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.86rem;"><span>当前 TTFT P95</span><strong id="tl-m-ttft">1.85 s</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="tl-b-ttft"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.86rem;"><span>/healthz 探针 P95</span><strong id="tl-m-hz">180 ms</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="tl-b-hz"></div></div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:0.86rem;"><span>5xx 错误率</span><strong id="tl-m-err">3.4 %</strong></div>
+                <div class="meter-track"><div class="meter-fill" id="tl-b-err"></div></div>
+              </div>
+            </div>
+            <div class="lab-inspector" id="tl-diag">🩺 正在分析当前配置下的瓶颈位置...</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">5</span> 写代码落盘：Locust 多角色阶梯压测 + 剩余 30 分清零清单</h2>
+
+        <div class="stepper" data-stepper>
+          <div class="stepper-tabs">
+            <button class="step-btn active" type="button" data-step-target="loc0">V0 · 只会猛刷单个接口</button>
+            <button class="step-btn" type="button" data-step-target="loc1">V1 · 多角色权重 + SSE 首字打点</button>
+            <button class="step-btn" type="button" data-step-target="loc2">V2 · 生产级 locustfile.py（带自动门禁）</button>
+          </div>
+
+          <div class="step-panel active" data-step-panel="loc0">
+            <div class="code-wrap">
+              <div class="code-head"><span>V0 · 失真的单接口压测草稿</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python">from locust import HttpUser, task, between
+
+class BadUser(HttpUser):
+    wait_time = between(1, 2)
+
+    @task
+    def ask(self):
+        # 隐患1：没区分流式首字，整段说完 12 秒才算响应耗时
+        # 隐患2：所有请求一模一样，测不出语义缓存命中与长任务异步队列
+        self.client.post("/v1/chat/stream", json={"query": "单晶炉液面抖动怎么处理？"})</code></pre>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="loc1">
+            <div class="syntax-tip">
+              🐍 <strong>引入 Locust 流式手动打点写法（2 句话拆透）</strong>：<br>
+              1. <code>with self.client.post(..., stream=True, catch_response=True) as resp:</code> 告诉 Locust 先别急着自动记账、也别一口气读完整个响应体，由我们自己逐行读；<br>
+              2. 读到第一行 <code>data:</code> 立刻算时间差并通过 <code>self.environment.events.request.fire(...)</code> 单独上报一条 <code>SSE_TTFT</code> 指标，就能把“首字体验”和“整段耗时”拆开算！
+            </div>
+            <div class="code-wrap">
+              <div class="code-head"><span>V1 · 按车间角色 5:2:1 权重混发 + 首字 TTFT 精准打点</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="7-34,36-41,43-49">import time
+from locust import HttpUser, task, between
+
+class WorkshopUser(HttpUser):
+    wait_time = between(1, 3)
+
+    @task(5)
+    def ask_sop_stream(self) -&gt; None:
+        """高频场景(权重5)：司炉工查高频工艺标准，主要测缓存与首字 TTFT。"""
+        t0 = time.perf_counter()
+        with self.client.post(
+            "/v1/chat/stream",
+            json={"query": "单晶炉等径阶段液面抖动如何处理？"},
+            stream=True,
+            catch_response=True,
+            name="/v1/chat/stream [SOP]",
+        ) as resp:
+            if resp.status_code == 429:
+                resp.success()  # 429 代表限流器正常保护，不算程序故障
+                return
+            if resp.status_code != 200:
+                resp.failure(f"HTTP {resp.status_code}")
+                return
+            for raw in resp.iter_lines():
+                if raw and raw.startswith(b"data:"):
+                    ttft_ms = (time.perf_counter() - t0) * 1000
+                    self.environment.events.request.fire(
+                        request_type="SSE_TTFT",
+                        name="/v1/chat/stream [TTFT]",
+                        response_time=ttft_ms,
+                        response_length=len(raw),
+                        exception=None,
+                    )
+                    resp.success()
+                    return
+            resp.failure("流式响应未吐出任何 data 帧")
+
+    @task(2)
+    def diagnose_structured(self) -&gt; None:
+        """中频场景(权重2)：工艺员调用强约束诊断接口。"""
+        with self.client.post("/v1/diagnosis", json={"furnace_code": "W1-A018"}, catch_response=True) as resp:
+            resp.success() if resp.status_code in (200, 429) else resp.failure(f"HTTP {resp.status_code}")
+
+    @task(1)
+    def submit_long_job(self) -&gt; None:
+        """低频重任务(权重1)：主任提交 20 台炉联合深诊断，验证 202 秒回。"""
+        with self.client.post("/v1/jobs/diagnose", json={"furnaces": ["W1-A018"]}, catch_response=True) as resp:
+            if resp.status_code in (202, 429):
+                resp.success()
+            else:
+                resp.failure(f"意外状态码: {resp.status_code}")</code></pre>
+            </div>
+          </div>
+
+          <div class="step-panel" data-step-panel="loc2">
+            <div class="code-wrap">
+              <div class="code-head"><span>V2 · stage2_code/src/solar_cz_ai/scripts/locustfile.py（5:2:1 混合剧本 + 200ms 独立探针 + 自动门禁）</span><button class="copy-btn" type="button">复制代码</button></div>
+              <pre><code data-lang="python" data-add-lines="1-8,16-18,52-63,76-94">import itertools
+import time
+import uuid
+from locust import HttpUser, between, constant, events, task
+
+_TENANT_RING = itertools.cycle(["tenant_w1", "tenant_w2"])
+_FURNACES = [f"W1-A{i:03d}" for i in range(1, 21)]
+
+
+class SolarWorkshopUser(HttpUser):
+    """太原双车间混合流量剧本：5 份 SOP 快问 + 2 份炉台结构化诊断 + 1 份长任务。"""
+
+    wait_time = between(1.0, 2.5)
+
+    def on_start(self) -&gt; None:
+        self.tenant_id = next(_TENANT_RING)
+        self.seq = 0
+
+    @task(5)
+    def fast_sop_stream(self) -&gt; None:
+        self.seq += 1
+        t0 = time.perf_counter()
+        # 偶数次命中高频重复问测语义缓存，奇数次带不同炉号验证实体守卫不串台
+        q = "单晶炉液面抖动怎么处置？" if self.seq % 2 == 0 else f"炉台 {_FURNACES[self.seq % 20]} 加热功率波动怎么办？"
+        with self.client.post(
+            "/v1/chat/stream",
+            headers={"X-Tenant-ID": self.tenant_id},
+            json={"query": q},
+            stream=True,
+            catch_response=True,
+            name="/v1/chat/stream",
+        ) as resp:
+            if resp.status_code == 429:
+                resp.success()
+                return
+            if resp.status_code != 200:
+                resp.failure(f"HTTP {resp.status_code}")
+                return
+            for raw in resp.iter_lines():
+                if raw and raw.startswith(b"data:"):
+                    self.environment.events.request.fire(
+                        request_type="SSE_TTFT",
+                        name="/v1/chat/stream [TTFT]",
+                        response_time=(time.perf_counter() - t0) * 1000,
+                        response_length=len(raw),
+                        exception=None,
+                    )
+                    resp.success()
+                    return
+            resp.failure("流式响应未吐出任何 data 帧")
+
+    @task(2)
+    def structured_diagnosis(self) -&gt; None:
+        """中频任务(权重2)：调用强约束结构化诊断接口。"""
+        self.seq += 1
+        furnace = _FURNACES[self.seq % 20]
+        with self.client.post(
+            "/v1/diagnosis",
+            headers={"X-Tenant-ID": self.tenant_id},
+            json={"furnace_code": furnace},
+            catch_response=True,
+            name="/v1/diagnosis",
+        ) as resp:
+            resp.success() if resp.status_code in (200, 429) else resp.failure(f"HTTP {resp.status_code}")
+
+    @task(1)
+    def long_diagnose_job(self) -&gt; None:
+        headers = {"X-Tenant-ID": self.tenant_id, "Idempotency-Key": f"locust-{uuid.uuid4().hex[:12]}"}
+        with self.client.post(
+            "/v1/jobs/diagnose",
+            headers=headers,
+            json={"furnaces": ["W1-A018", "W1-A019"]},
+            catch_response=True,
+            name="/v1/jobs/diagnose",
+        ) as resp:
+            resp.success() if resp.status_code in (202, 429) else resp.failure(f"长任务异常状态: {resp.status_code}")
+
+
+class HealthProbeUser(HttpUser):
+    """固定 1 名独立巡检员：全程严格每 200ms 探活 /healthz，专抓事件循环阻塞。"""
+
+    fixed_count = 1
+    wait_time = constant(0.2)
+
+    @task
+    def probe(self) -&gt; None:
+        self.client.get("/healthz", name="/healthz")
+
+
+@events.quitting.add_listener
+def enforce_sla_gate(environment, **_kwargs) -&gt; None:
+    """压测结束自动门禁：故障率 &gt; 1%、/healthz P95 &gt; 80ms 或 TTFT P95 &gt; 1800ms 退出码置 1。"""
+    stats = environment.stats.total
+    hz = environment.stats.get("/healthz", "GET")
+    ttft = environment.stats.get("/v1/chat/stream [TTFT]", "SSE_TTFT")
+    hz_p95 = hz.get_response_time_percentile(0.95) if hz else 0.0
+    ttft_p95 = ttft.get_response_time_percentile(0.95) if ttft else 0.0
+    if stats.fail_ratio &gt; 0.01 or hz_p95 &gt; 80.0 or ttft_p95 &gt; 1800.0:
+        environment.process_exit_code = 1</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <h3>5.1 今天顺手清零模块二剩余 30 分的 4 项验收落盘清单</h3>
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>补齐模块</th>
+              <th>对应落盘文件（<code>stage2_code/src/solar_cz_ai/</code>）</th>
+              <th>必须亲眼测出的核心达标证据</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Day 8（10 分）</strong><br>Prompt 分层与缓存</td>
+              <td><code>prompts/system_templates.py</code><br><code>scripts/bench_prompt_cache.py</code></td>
+              <td>静态规则置顶 + XML 数据隔离；实测第 2 次请求 <code>cached_tokens &gt; 0</code> 且延迟下降</td>
+            </tr>
+            <tr>
+              <td><strong>Day 9（7 分）</strong><br>路由 + Token 限流</td>
+              <td><code>gateway/model_router.py</code><br><code>gateway/rate_limiter.py</code></td>
+              <td>简单/复杂意图分流到大小模型；Redis 滑动窗口按 Token 计费，超限清晰返回 <code>429</code></td>
+            </tr>
+            <tr>
+              <td><strong>Day 10（7 分）</strong><br>多租户语义缓存</td>
+              <td><code>gateway/semantic_cache.py</code><br><code>tests/test_semantic_cache.py</code></td>
+              <td>相同意图不同炉号（<code>W1-A018</code> vs <code>W2-B003</code>）强制拦截不串台；不同租户前缀严格隔离</td>
+            </tr>
+            <tr>
+              <td><strong>Day 11（6 分）</strong><br>异步长任务 + 续播</td>
+              <td><code>gateway/job_store.py</code><br><code>api/jobs.py</code> + <code>bench_module2_e2e.py</code></td>
+              <td>提交 20ms 返回 <code>202</code> + 防重；断网带 <code>Last-Event-ID</code> 重连无漏帧；<code>ruff</code> 与 <code>pytest</code> 全绿</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">6</span> 真到企业生产上线时：Locust vs k6 vs JMeter 怎么选？</h2>
+        <p style="margin-top:0;color:var(--muted);">
+          写剧本找性能拐点和四象限定位根因是<strong>面试必深挖的核心工程能力</strong>；至于压测工具本身，不用贪多，根据团队技术栈选业界三大主流之一即可：
+        </p>
+        <div class="prod-grid">
+          <div class="prod-card">
+            <span class="tier-pill pill-green">Python / AI 团队普及率最高</span>
+            <h4>Locust</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              纯 Python 编写多角色剧本，支持 <code>stream=True</code> 自定义统计 SSE 首字 TTFT，自带实时爬坡图 Web 界面，AI 应用工程师最顺手。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-amber">云原生高吞吐与 CI/CD 门禁</span>
+            <h4>Grafana k6</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              Go 语言内核单机就能打出极高并发，原生支持 <code>thresholds</code> 阈值硬卡门，适合放进 GitHub Actions / GitLab CI 每次发版前自动拦截性能退化。
+            </p>
+          </div>
+          <div class="prod-card">
+            <span class="tier-pill pill-blue">传统 Java / 专职测试团队</span>
+            <h4>Apache JMeter</h4>
+            <p style="margin:0;font-size:0.92rem;color:var(--muted);">
+              大型传统企业测试部最常见的图形化压测平台，但线程模型重、处理 SSE 流式首字打点远不如 Locust 或 k6 灵活。
+            </p>
+          </div>
+        </div>
+
+        <div class="interview-quote">
+          <strong>🎤 面试加分答法：</strong>
+          <p style="margin:6px 0 0;font-size:0.95rem;">
+            “我不会拿真实付费 API Key 直接做高并发猛压，而是先用可控延迟的 Mock 上游压出网关自身的饱和拐点，再用 Locust 按 5:2:1 的多角色权重做阶梯爬坡、手动打点统计 <code>SSE_TTFT</code> 并挂独立 200ms <code>/healthz</code> 探针抓同步阻塞。在我们的场景里，落地同步卸载、连接池调优和多 Worker + Redis 共享状态后，单机拐点从 <code>[实测前 X]</code> 并发抬升到了 <code>[实测后 Y]</code> 并发（例如 45 → 180+）。”
+          </p>
+        </div>
+      </section>
+
+      <section class="section-card">
+        <h2><span class="section-num">7</span> 本节自测（2 题，点击即时核对）</h2>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q1. 用 Locust 压测流式对话接口 <code>/v1/chat/stream</code> 时，为什么不能直接看默认统计出来的平均响应时间，而要用 <code>stream=True</code> 单独打点？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. 因为 Locust 默认不支持 POST 请求</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 默认模式会等整段流式响应全部吐完才计耗时，把“0.5s 看到首字”的流畅体验误记成十几秒</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. 开启 stream=True 可以自动绕过服务端限流</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：对流式 AI 应用来说，用户体感核心是<strong>首字延迟 TTFT</strong>。通过 <code>stream=True, catch_response=True</code> 在读到第一帧 <code>data:</code> 时主动触发 <code>events.request.fire</code>，才能准确画出 TTFT 的 P95 拐点曲线。
+          </div>
+        </div>
+
+        <div class="quiz-card">
+          <div class="quiz-q">Q2. 压测发现单进程 CPU 跑满后，把启动命令改成 <code>uvicorn --workers 4</code>，结果之前用 Python 字典写的租户限流和长任务接口全乱了，根因是什么？</div>
+          <div class="quiz-opts">
+            <button class="quiz-opt" data-correct="false" type="button">A. Uvicorn 多进程模式下不支持 Pydantic 校验</button>
+            <button class="quiz-opt" data-correct="true" type="button">B. 4 个 Worker 进程内存彼此隔离，限流配额被放大了 4 倍且查任务进度的请求会打到没有该字典的进程里</button>
+            <button class="quiz-opt" data-correct="false" type="button">C. Python 3.12 禁止同时跑 4 个进程</button>
+          </div>
+          <div class="quiz-explain">
+            ✅ <strong>解析</strong>：这是从 Demo 迈向生产扩容的第一道红线——<strong>应用进程必须保持无状态</strong>。限流计数、语义缓存与异步任务状态全部落进共享的 Redis，开 4 个还是 16 个 Worker 才都能一致协同。
+          </div>
+        </div>
+      </section>
+
+      <div class="lesson-footer">
+        <a class="footer-btn" href="./00_overview.html">← 返回 Day 12 导学</a>
+        <a class="footer-btn" href="./02_module2_architecture_atlas.html">进入 02：模块二 8 道防线全景架构图 →</a>
+      </div>
+    </main>
+  </div>
+
+  <script src="../../_assets/lesson.js"></script>
+  <script>
+    (function () {
+      const concEl = document.getElementById("tl-conc");
+      const fixSync = document.getElementById("tl-fix-sync");
+      const fixPool = document.getElementById("tl-fix-pool");
+      const fixCache = document.getElementById("tl-fix-cache");
+      const fixWorkers = document.getElementById("tl-fix-workers");
+
+      const badge = document.getElementById("tl-badge");
+      const curve = document.getElementById("tl-curve");
+      const curLine = document.getElementById("tl-cur-line");
+      const kneeDot = document.getElementById("tl-knee-dot");
+      const kneeLbl = document.getElementById("tl-knee-lbl");
+
+      const mKnee = document.getElementById("tl-m-knee");
+      const bKnee = document.getElementById("tl-b-knee");
+      const mTtft = document.getElementById("tl-m-ttft");
+      const bTtft = document.getElementById("tl-b-ttft");
+      const mHz = document.getElementById("tl-m-hz");
+      const bHz = document.getElementById("tl-b-hz");
+      const mErr = document.getElementById("tl-m-err");
+      const bErr = document.getElementById("tl-b-err");
+      const diag = document.getElementById("tl-diag");
+
+      function calcMetrics(c, s, p, ca, w) {
+        let knee = 45;
+        if (s) knee += 35;
+        if (p) knee += 40;
+        if (ca) knee += 35;
+        if (w) knee += 75;
+
+        const baseTtft = ca ? 0.42 : 1.05;
+        const ratio = c / knee;
+        const ttft = ratio <= 1 ? baseTtft + ratio * 0.45 : baseTtft + 0.45 + Math.pow(ratio - 1, 1.8) * 3.1;
+        const hz = s ? 5 + (c / (w ? 4 : 1)) * 0.25 + (ratio > 1 ? (ratio - 1) * 28 : 0) : 14 + c * 2.9;
+        let err = 0;
+        if (!p && c > 30) err += Math.min(28, (c - 30) * 0.35);
+        if (ratio > 1.05) err += Math.min(45, (ratio - 1.05) * 22);
+        return { knee, ttft, hz, err };
+      }
+
+      function render() {
+        const c = parseInt(concEl.value, 10);
+        const s = fixSync.checked;
+        const p = fixPool.checked;
+        const ca = fixCache.checked;
+        const w = fixWorkers.checked;
+
+        const cur = calcMetrics(c, s, p, ca, w);
+        badge.textContent = "当前并发：" + c + " ｜ 系统拐点：" + cur.knee + " 并发";
+        badge.className = c > cur.knee ? "tier-pill pill-red" : "tier-pill pill-green";
+
+        // 绘制 10~300 并发 SVG 折线
+        const pts = [];
+        for (let xConc = 10; xConc <= 300; xConc += 10) {
+          const m = calcMetrics(xConc, s, p, ca, w);
+          const px = 65 + ((xConc - 10) / 290) * 715;
+          const py = 180 - Math.min(152, (m.ttft / 5.0) * 152);
+          pts.push((xConc === 10 ? "M " : "L ") + px.toFixed(1) + " " + py.toFixed(1));
+        }
+        curve.setAttribute("d", pts.join(" "));
+
+        const curX = 65 + ((c - 10) / 290) * 715;
+        curLine.setAttribute("x1", curX.toFixed(1));
+        curLine.setAttribute("x2", curX.toFixed(1));
+
+        const kneeM = calcMetrics(cur.knee, s, p, ca, w);
+        const kx = 65 + ((cur.knee - 10) / 290) * 715;
+        const ky = 180 - Math.min(152, (kneeM.ttft / 5.0) * 152);
+        kneeDot.setAttribute("cx", kx.toFixed(1));
+        kneeDot.setAttribute("cy", ky.toFixed(1));
+        kneeLbl.setAttribute("x", kx.toFixed(1));
+        kneeLbl.setAttribute("y", Math.max(36, ky - 14).toFixed(1));
+        kneeLbl.textContent = "拐点 " + cur.knee;
+
+        mKnee.textContent = cur.knee + " 并发";
+        bKnee.style.width = Math.min(100, (cur.knee / 250) * 100) + "%";
+        bKnee.style.background = cur.knee >= 180 ? "var(--green)" : cur.knee >= 110 ? "var(--blue)" : "var(--amber)";
+
+        mTtft.textContent = cur.ttft.toFixed(2) + " s";
+        bTtft.style.width = Math.min(100, (cur.ttft / 5) * 100) + "%";
+        bTtft.style.background = cur.ttft > 2.2 ? "var(--red)" : cur.ttft > 1.2 ? "var(--amber)" : "var(--green)";
+
+        mHz.textContent = Math.round(cur.hz) + " ms";
+        bHz.style.width = Math.min(100, (cur.hz / 300) * 100) + "%";
+        bHz.style.background = cur.hz > 80 ? "var(--red)" : "var(--green)";
+
+        mErr.textContent = cur.err.toFixed(1) + " %";
+        bErr.style.width = Math.min(100, cur.err * 2.2) + "%";
+        bErr.style.background = cur.err > 1 ? "var(--red)" : "var(--green)";
+
+        const missing = [];
+        if (!s) missing.push("还有同步阻塞未卸载，/healthz 随并发升高线性变慢");
+        if (!p) missing.push("httpx 连接池配置过小（如误限 max_connections=10 或默认 keepalive=20 未调优），高并发下连接排队甚至报 PoolTimeout");
+        if (!ca) missing.push("高频 SOP 未走语义缓存，所有请求穿透上游拖慢首字");
+        if (!w) missing.push("单进程事件循环吃满单核 CPU，建议开启 4-Worker + Redis 共享状态");
+
+        if (missing.length === 0) {
+          diag.innerHTML =
+            "🎉 <strong>调优全部到位！</strong> 拐点已右移至 <strong>" +
+            cur.knee +
+            " 并发</strong>，当前 " +
+            c +
+            " 并发下事件循环纯净、连接池充裕、缓存分流顺畅。";
+        } else {
+          diag.innerHTML =
+            (c > cur.knee ? "🚨 <strong>已越过当前拐点（" + cur.knee + " 并发）！</strong> " : "🩺 <strong>当前仍在拐点内，但仍有调优空间：</strong>") +
+            "<br>• " +
+            missing.join("<br>• ");
+        }
+      }
+
+      [concEl, fixSync, fixPool, fixCache, fixWorkers].forEach((el) => {
+        el.addEventListener("input", render);
+        el.addEventListener("change", render);
+      });
+      render();
+    })();
+  </script>
+</body>
+</html>
